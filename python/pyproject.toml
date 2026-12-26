@@ -1,0 +1,32 @@
+[build-system]
+requires = ["maturin>=1.9,<2"]
+build-backend = "maturin"
+
+[project]
+name = "isrepo"
+description = "Search, download and convert Islamic scholarly works"
+readme = "README.md"
+requires-python = ">=3.9"
+license = "MIT"
+authors = [{ name = "Bayram Kotan" }]
+keywords = ["islamic", "arabic", "openiti", "corpus", "digital-humanities"]
+classifiers = [
+  "Environment :: Console",
+  "Intended Audience :: Science/Research",
+  "Programming Language :: Python :: 3",
+  "Programming Language :: Rust",
+  "Topic :: Text Processing :: Linguistic",
+]
+dynamic = ["version"]
+
+[project.urls]
+Homepage = "https://openislamicrepo.com"
+Repository = "https://github.com/openislamicrepo/isrepo"
+
+[project.scripts]
+isr = "isrepo:main"
+isrepo = "isrepo:main"
+
+[tool.maturin]
+module-name = "isrepo._isrepo"
+strip = true

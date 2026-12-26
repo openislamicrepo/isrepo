@@ -1,0 +1,17 @@
+{
+  "name": "isrepo",
+  "version": "0.0.1",
+  "description": "Search, download and convert Islamic scholarly works",
+  "keywords": ["islamic", "arabic", "openiti", "corpus", "cli"],
+  "homepage": "https://openislamicrepo.com",
+  "repository": { "type": "git", "url": "git+https://github.com/openislamicrepo/isrepo.git", "directory": "npm" },
+  "license": "MIT",
+  "author": "Bayram Kotan",
+  "main": "index.js",
+  "types": "index.d.ts",
+  "bin": { "isr": "cli.js", "isrepo": "cli.js" },
+  "files": ["index.js", "index.d.ts", "cli.js", "bin", "LICENSE"],
+  "os": ["linux", "darwin", "win32"],
+  "cpu": ["x64", "arm64"],
+  "engines": { "node": ">=18" }
+}

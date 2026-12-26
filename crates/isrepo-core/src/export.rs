@@ -1,0 +1,278 @@
+use std::borrow::Cow;
+use std::io::Write;
+use std::str::FromStr;
+
+use serde::Serialize;
+use serde_json::{json, Map, Value};
+
+use crate::text::HEMISTICH_GAP;
+use crate::{Block, Edition, Error, Kind, Part, Result, Source, Work};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Format {
+    Txt,
+    Md,
+    Json,
+    Csv,
+}
+
+impl Format {
+    pub const ALL: [Format; 4] = [Format::Txt, Format::Md, Format::Json, Format::Csv];
+
+    pub fn extension(self) -> &'static str {
+        match self {
+            Format::Txt => "txt",
+            Format::Md => "md",
+            Format::Json => "json",
+            Format::Csv => "csv",
+        }
+    }
+}
+
+impl FromStr for Format {
+    type Err = Error;
+
+    fn from_str(name: &str) -> Result<Format> {
+        let name = name.trim_start_matches('.').to_lowercase();
+        Format::ALL
+            .into_iter()
+            .find(|f| f.extension() == name)
+            .ok_or_else(|| Error::Invalid(format!("unknown format \"{name}\"; use txt, md, json or csv")))
+    }
+}
+
+/// What to include besides the text. The source and licence line is always kept,
+/// because the licences of the texts require it.
+#[derive(Debug, Clone, Copy)]
+pub struct ExportOptions {
+    pub links: bool,
+    pub ids: bool,
+    /// Mark page changes in txt and md. json and csv always carry pages.
+    pub pages: bool,
+}
+
+impl Default for ExportOptions {
+    fn default() -> Self {
+        ExportOptions { links: true, ids: true, pages: false }
+    }
+}
+
+/// Writes a parsed text in the given format.
+pub fn export(
+    out: &mut dyn Write,
+    format: Format,
+    work: &Work,
+    edition: &Edition,
+    source: Option<&Source>,
+    blocks: &[Block],
+    options: ExportOptions,
+) -> Result<()> {
+    let credit = Credit { edition, source, options };
+    match format {
+        Format::Txt => txt(out, work, &credit, blocks),
+        Format::Md => md(out, work, &credit, blocks),
+        Format::Json => json(out, work, &credit, blocks),
+        Format::Csv => csv(out, work, &credit, blocks),
+    }
+}
+
+struct Credit<'a> {
+    edition: &'a Edition,
+    source: Option<&'a Source>,
+    options: ExportOptions,
+}
+
+impl Credit<'_> {
+    fn archive(&self) -> String {
+        let name = self.source.map_or(self.edition.source_id.as_str(), |s| s.name.as_str());
+        match &self.edition.upstream_version {
+            Some(version) => format!("{name}, version {version}"),
+            None => name.to_owned(),
+        }
+    }
+
+    fn license_url(&self) -> Option<String> {
+        let id = self.edition.license.strip_prefix("CC-")?.to_lowercase();
+        let (terms, version) = id.rsplit_once('-')?;
+        Some(format!("https://creativecommons.org/licenses/{terms}/{version}/"))
+    }
+
+    fn lines(&self, work: &Work) -> Vec<String> {
+        let mut source = format!("Source: {}", self.archive());
+        if self.options.ids {
+            source += &format!(" ({}", work.id);
+            if let Some(id) = &self.edition.upstream_id {
+                source += &format!(", {id}");
+            }
+            source.push(')');
+        }
+        let mut lines = vec![source];
+        if let Some(url) = self.edition.upstream_url.as_ref().filter(|_| self.options.links) {
+            lines.push(url.clone());
+        }
+        let mut license = format!("Licence: {}", self.edition.license);
+        if let Some(url) = self.license_url().filter(|_| self.options.links) {
+            license += &format!(" {url}");
+        }
+        lines.push(license);
+        lines.push(CHANGES.to_owned());
+        lines
+    }
+}
+
+const CHANGES: &str = "Converted by isrepo: markup removed, wording unchanged.";
+
+fn heading(work: &Work) -> (&str, Cow<'_, str>) {
+    let title = work.original_title().unwrap_or(work.title());
+    let author = work.author.get(&work.original_language).or_else(|| work.author.get("ar"));
+    let author = author.map_or(work.author(), String::as_str);
+    match (work.author_death_hijri, work.author_death_ce) {
+        (Some(ah), Some(ce)) => (title, format!("{author} ({ah}/{ce})").into()),
+        _ => (title, author.into()),
+    }
+}
+
+/// The page mark to print before a block, when the page has changed.
+fn page_mark(block: &Block, last: &mut (Option<u32>, Option<u32>)) -> Option<String> {
+    let place = (block.volume, block.page);
+    if block.page.is_none() || place == *last {
+        return None;
+    }
+    *last = place;
+    Some(match place {
+        (Some(volume), Some(page)) => format!("[{volume}/{page}]"),
+        (_, page) => format!("[{}]", page.unwrap_or_default()),
+    })
+}
+
+fn txt(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -> Result<()> {
+    let (title, author) = heading(work);
+    writeln!(out, "{title}\n{author}\n")?;
+    let mut last = (None, None);
+    for block in blocks {
+        if let Some(mark) = page_mark(block, &mut last).filter(|_| credit.options.pages) {
+            writeln!(out, "{mark}\n")?;
+        }
+        if block.kind == Kind::Heading {
+            writeln!(out)?;
+        }
+        writeln!(out, "{}\n", block.text)?;
+    }
+    writeln!(out, "----\n{}", credit.lines(work).join("\n"))?;
+    Ok(())
+}
+
+fn md(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -> Result<()> {
+    let (title, author) = heading(work);
+    writeln!(out, "# {}\n\n{}\n", escape(title), escape(&author))?;
+    let mut last = (None, None);
+    for block in blocks {
+        if let Some(mark) = page_mark(block, &mut last).filter(|_| credit.options.pages) {
+            writeln!(out, "\\{}\n", mark.replace(']', "\\]"))?;
+        }
+        let text = escape(&block.text);
+        match block.kind {
+            Kind::Heading => writeln!(out, "{} {text}\n", "#".repeat(usize::from(block.level).min(5) + 1))?,
+            Kind::Entry => writeln!(out, "**◆** {text}\n")?,
+            Kind::Verse => writeln!(out, "> {text}\n")?,
+            Kind::Paragraph => writeln!(out, "{text}\n")?,
+        }
+    }
+    writeln!(out, "---\n")?;
+    for line in credit.lines(work) {
+        // Two trailing spaces keep the lines apart.
+        writeln!(out, "{}  ", if line.contains("://") { line } else { escape(&line) })?;
+    }
+    Ok(())
+}
+
+/// Escapes what Markdown would read as formatting.
+fn escape(text: &str) -> String {
+    let mut out = String::with_capacity(text.len() + 8);
+    for (i, c) in text.char_indices() {
+        let special = matches!(c, '\\' | '`' | '*' | '_' | '<' | '>' | '[' | ']' | '|' | '~' | '&')
+            || (i == 0 && matches!(c, '#' | '+' | '-' | '='))
+            || (matches!(c, '.' | ')') && i > 0 && text[..i].bytes().all(|b| b.is_ascii_digit()));
+        if special {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+#[derive(Serialize)]
+struct Document<'a> {
+    generator: &'a str,
+    work: Value,
+    edition: Value,
+    changes: &'a str,
+    blocks: &'a [Block],
+}
+
+fn json(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -> Result<()> {
+    let options = credit.options;
+    let mut about = Map::new();
+    if options.ids {
+        about.insert("id".into(), json!(work.id));
+        about.insert("slug".into(), json!(work.slug));
+    }
+    about.insert("title".into(), json!(work.title));
+    about.insert("author".into(), json!(work.author));
+    about.insert("author_death_hijri".into(), json!(work.author_death_hijri));
+    about.insert("author_death_ce".into(), json!(work.author_death_ce));
+    about.insert("category".into(), json!(work.category));
+    about.insert("language".into(), json!(credit.edition.language));
+    let mut edition = Map::new();
+    edition.insert("source".into(), json!(credit.archive()));
+    edition.insert("license".into(), json!(credit.edition.license));
+    if options.ids {
+        edition.insert("upstream_id".into(), json!(credit.edition.upstream_id));
+    }
+    if options.links {
+        edition.insert("upstream_url".into(), json!(credit.edition.upstream_url));
+        edition.insert("license_url".into(), json!(credit.license_url()));
+    }
+    let document = Document {
+        generator: concat!("isrepo ", env!("CARGO_PKG_VERSION")),
+        work: about.into(),
+        edition: edition.into(),
+        changes: CHANGES,
+        blocks,
+    };
+    serde_json::to_writer_pretty(&mut *out, &document)?;
+    writeln!(out)?;
+    Ok(())
+}
+
+fn csv(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -> Result<()> {
+    let mut table = csv::Writer::from_writer(out);
+    table.write_record(["n", "type", "level", "part", "volume", "page", "text"])?;
+    let number = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
+    for (n, block) in blocks.iter().enumerate() {
+        let kind = match block.kind {
+            Kind::Heading => "heading",
+            Kind::Entry => "entry",
+            Kind::Paragraph => "paragraph",
+            Kind::Verse => "verse",
+        };
+        let part = match block.part {
+            Part::Main => "main",
+            Part::Paratext => "paratext",
+            Part::Editor => "editor",
+        };
+        table.write_record([
+            &(n + 1).to_string(),
+            kind,
+            &block.level.to_string(),
+            part,
+            &number(block.volume),
+            &number(block.page),
+            &block.text.replace(HEMISTICH_GAP, " / "),
+        ])?;
+    }
+    let credit = credit.lines(work).join(" ");
+    table.write_record(["", "credit", "", "", "", "", &credit])?;
+    table.flush()?;
+    Ok(())
+}

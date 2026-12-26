@@ -1,0 +1,204 @@
+name: Release
+run-name: "${{ github.ref_name }}: isrepo release"
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v6
+      - name: Check that every package has the version of the tag
+        id: version
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          test "$(cat VERSION)" = "$version"
+          cargo metadata --no-deps --locked --format-version 1 | jq -e --arg v "$version" 'all(.packages[]; .version == $v)'
+          jq -e --arg v "$version" '.version == $v' npm/package.json
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+      - run: cargo test --locked
+
+  build:
+    needs: test
+    strategy:
+      matrix:
+        include:
+          - { runner: ubuntu-latest, name: linux-x64, target: x86_64-unknown-linux-gnu }
+          - { runner: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-gnu }
+          - { runner: macos-15-intel, name: darwin-x64, target: x86_64-apple-darwin }
+          - { runner: macos-latest, name: darwin-arm64, target: aarch64-apple-darwin }
+          - { runner: windows-latest, name: win32-x64, target: x86_64-pc-windows-msvc }
+    runs-on: ${{ matrix.runner }}
+    name: build ${{ matrix.name }}
+    defaults:
+      run:
+        shell: bash
+    env:
+      MACOSX_DEPLOYMENT_TARGET: "11.0"
+      RUSTFLAGS: ${{ matrix.name == 'win32-x64' && '-C target-feature=+crt-static' || '' }}
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.13"
+      - run: rustup target add ${{ matrix.target }}
+      - run: pip install "maturin>=1.9,<2" ziglang cargo-zigbuild
+      - name: Build the program
+        run: |
+          # Zig links Linux builds against an old glibc, so they run on old systems too.
+          cargo ${{ runner.os == 'Linux' && 'zigbuild' || 'build' }} --release --locked -p isrepo --bin isr --target ${{ matrix.target }}${{ runner.os == 'Linux' && '.2.17' || '' }}
+          mkdir -p "out/${{ matrix.name }}"
+          cp target/${{ matrix.target }}/release/isr${{ runner.os == 'Windows' && '.exe' || '' }} "out/${{ matrix.name }}/"
+      - name: Try the program
+        run: |
+          isr="out/${{ matrix.name }}/isr"
+          "$isr" --version
+          "$isr" search buhari | grep oir-000023
+          "$isr" export 90 -f txt -o - | grep "CC-BY-NC-SA-4.0"
+      - name: Build the Python wheel
+        run: |
+          cp README.md LICENSE python/
+          cd python
+          maturin build --release --locked --out ../wheels --target ${{ matrix.target }} ${{ runner.os == 'Linux' && '--zig --compatibility manylinux2014' || '' }}
+          ${{ matrix.name == 'linux-x64' && 'maturin sdist --out ../wheels' || 'true' }}
+      - name: Try the Python wheel
+        run: |
+          pip install --no-index --find-links wheels --only-binary :all: isrepo
+          cd out && python -c "import isrepo; assert isrepo.search('buhari')[0]['id'] == 'oir-000023'"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: program-${{ matrix.name }}
+          path: out
+      - uses: actions/upload-artifact@v7
+        with:
+          name: wheels-${{ matrix.name }}
+          path: wheels
+
+  release:
+    needs: [test, build]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: npm/bin
+          merge-multiple: true
+      - name: Pack the programs and the npm package
+        run: |
+          chmod +x npm/bin/*/isr*
+          mkdir dist
+          for folder in npm/bin/*/; do
+            name="isr-${{ needs.test.outputs.version }}-$(basename "$folder")"
+            cp README.md LICENSE "$folder"
+            case "$folder" in
+              *win32*) (cd "$folder" && zip -q "$OLDPWD/dist/$name.zip" *) ;;
+              *) tar -czf "dist/$name.tar.gz" -C "$folder" . ;;
+            esac
+            rm "$folder/README.md" "$folder/LICENSE"
+          done
+          cp README.md LICENSE npm/
+          npm pack ./npm --pack-destination dist
+          npm install --prefix /tmp/try "./dist/isrepo-${{ needs.test.outputs.version }}.tgz"
+          node -e "if (require('/tmp/try/node_modules/isrepo').work(23).id !== 'oir-000023') process.exit(1)"
+          (cd dist && sha256sum * > SHA256SUMS)
+      - name: Publish the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
+            gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME: isrepo" --generate-notes --verify-tag
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+
+  pypi:
+    needs: release
+    runs-on: ubuntu-latest
+    permissions:
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: wheels-*
+          path: dist
+          merge-multiple: true
+      - uses: pypa/gh-action-pypi-publish@release/v1
+        with:
+          skip-existing: true
+
+  crates:
+    needs: [test, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+      - name: See what crates.io needs
+        id: need
+        run: |
+          publish=""
+          for crate in isrepo-core isrepo; do
+            code=$(curl -s -o found -w '%{http_code}' -A "isrepo release" "https://index.crates.io/is/re/$crate")
+            if [ "$code" = 404 ]; then
+              echo "::notice::$crate is not on crates.io yet. Its first version has to be published by hand."
+            elif [ "$code" != 200 ]; then
+              echo "crates.io answered $code"; exit 1
+            elif jq -e --arg v "${{ needs.test.outputs.version }}" 'select(.vers == $v)' found >/dev/null; then
+              echo "$crate ${{ needs.test.outputs.version }} is already published"
+            else
+              publish="$publish $crate"
+            fi
+          done
+          echo "publish=$publish" >> "$GITHUB_OUTPUT"
+      - if: steps.need.outputs.publish != ''
+        uses: rust-lang/crates-io-auth-action@v1
+        id: auth
+      - if: steps.need.outputs.publish != ''
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.auth.outputs.token }}
+        run: for crate in ${{ steps.need.outputs.publish }}; do cargo publish --locked -p "$crate"; done
+
+  npm:
+    needs: [test, release]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+      - uses: actions/download-artifact@v8
+        with:
+          pattern: program-*
+          path: npm/bin
+          merge-multiple: true
+      - name: Publish to npm
+        run: |
+          version="${{ needs.test.outputs.version }}"
+          code=$(curl -s -o found -w '%{http_code}' https://registry.npmjs.org/isrepo)
+          if [ "$code" = 404 ]; then
+            echo "::notice::isrepo is not on npm yet. Its first version has to be published by hand."
+          elif [ "$code" != 200 ]; then
+            echo "npm answered $code"; exit 1
+          elif jq -e --arg v "$version" '.versions[$v]' found >/dev/null; then
+            echo "isrepo $version is already published"
+          else
+            chmod +x npm/bin/*/isr*
+            cp README.md LICENSE npm/
+            npm publish ./npm --access public
+          fi

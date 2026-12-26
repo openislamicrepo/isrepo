@@ -1,0 +1,33 @@
+//! Core of [Open Islamic Repo](https://openislamicrepo.com): a catalog of Islamic scholarly
+//! works, script-aware search, verified downloads and export to common formats.
+//!
+//! A copy of the catalog is built in, so search works offline.
+//!
+//! ```
+//! use isrepo_core::{Filter, Library};
+//!
+//! let library = Library::open("/tmp/isrepo-doc")?;
+//! let hits = library.search("buhari", &Filter::default());
+//! assert_eq!(hits[0].slug, "0256-bukhari-sahih-al-bukhari");
+//! # Ok::<(), isrepo_core::Error>(())
+//! ```
+
+#![warn(rust_2018_idioms)]
+
+mod catalog;
+mod error;
+mod export;
+mod library;
+#[cfg(feature = "net")]
+mod net;
+mod search;
+mod text;
+
+pub use catalog::{Edition, Relation, Source, Work};
+pub use error::Error;
+pub use export::{export, ExportOptions, Format};
+pub use library::{default_home, Library};
+pub use search::{fold, Filter};
+pub use text::{parse, Block, Kind, Part};
+
+pub type Result<T> = std::result::Result<T, Error>;
