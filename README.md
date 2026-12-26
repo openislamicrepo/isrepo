@@ -6,7 +6,7 @@ Search, download and convert Islamic scholarly works from the [Open Islamic Repo
 
 ```text
 pip install isrepo
-npm install -g isrepo
+npm install -g isrepo-js
 cargo install isrepo
 ```
 
@@ -70,7 +70,7 @@ path = isrepo.fetch(23)
 ## Node
 
 ```js
-const isrepo = require("isrepo");
+const isrepo = require("isrepo-js");
 
 const [work] = isrepo.search("buhari");
 const text = isrepo.exportText(work.id, "txt", { links: false });

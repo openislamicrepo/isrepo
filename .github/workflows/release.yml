@@ -111,8 +111,8 @@ jobs:
           done
           cp README.md LICENSE npm/
           npm pack ./npm --pack-destination dist
-          npm install --prefix /tmp/try "./dist/isrepo-${{ needs.test.outputs.version }}.tgz"
-          node -e "if (require('/tmp/try/node_modules/isrepo').work(23).id !== 'oir-000023') process.exit(1)"
+          npm install --prefix /tmp/try "./dist/isrepo-js-${{ needs.test.outputs.version }}.tgz"
+          node -e "if (require('/tmp/try/node_modules/isrepo-js').work(23).id !== 'oir-000023') process.exit(1)"
           (cd dist && sha256sum * > SHA256SUMS)
       - name: Publish the release
         env:
@@ -190,13 +190,13 @@ jobs:
       - name: Publish to npm
         run: |
           version="${{ needs.test.outputs.version }}"
-          code=$(curl -s -o found -w '%{http_code}' https://registry.npmjs.org/isrepo)
+          code=$(curl -s -o found -w '%{http_code}' https://registry.npmjs.org/isrepo-js)
           if [ "$code" = 404 ]; then
-            echo "::notice::isrepo is not on npm yet. Its first version has to be published by hand."
+            echo "::notice::isrepo-js is not on npm yet. Its first version has to be published by hand."
           elif [ "$code" != 200 ]; then
             echo "npm answered $code"; exit 1
           elif jq -e --arg v "$version" '.versions[$v]' found >/dev/null; then
-            echo "isrepo $version is already published"
+            echo "isrepo-js $version is already published"
           else
             chmod +x npm/bin/*/isr*
             cp README.md LICENSE npm/
