@@ -13,7 +13,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use isrepo_core::{export as write_text, Edition, ExportOptions, Filter, Format, Library, Work};
+use isrepo_core::{export as write_text, Edition, ExportOptions, Filter, Format, Library, Sort, Work, Years};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -68,12 +68,44 @@ struct Query {
     language: Option<String>,
     source: Option<String>,
     century: Option<i32>,
+    #[serde(default)]
+    title: Option<String>,
+    #[serde(default)]
+    author: Option<String>,
+    #[serde(default)]
+    imprint: Option<String>,
+    /// The years are those of the Common Era.
+    #[serde(default)]
+    ce: bool,
+    #[serde(default)]
+    from: Option<i32>,
+    #[serde(default)]
+    to: Option<i32>,
+    #[serde(default)]
+    corrected: bool,
+    #[serde(default)]
+    saved: bool,
+    #[serde(default)]
+    sort: Option<String>,
 }
 
 impl Query {
     fn run(&self, library: &'static Library) -> Vec<&'static Work> {
-        let filter =
-            Filter { language: self.language.clone(), source: self.source.clone(), ..Filter::default() };
+        let years = Some(Years { from: self.from, to: self.to }).filter(|y| *y != Years::default());
+        let sort = self.sort.as_deref().and_then(|s| s.parse().ok()).unwrap_or_default();
+        let filter = Filter {
+            category: None,
+            language: self.language.clone(),
+            author: self.author.clone(),
+            source: self.source.clone(),
+            title: self.title.clone(),
+            imprint: self.imprint.clone(),
+            died: years.filter(|_| !self.ce),
+            died_ce: years.filter(|_| self.ce),
+            corrected: self.corrected,
+            saved: self.saved,
+            sort,
+        };
         let mut works = library.search(&self.text, &filter);
         works.retain(|w| {
             self.category.as_ref().is_none_or(|c| c.contains(&w.category))
@@ -82,7 +114,7 @@ impl Query {
                     _ => w.is_ours() && view::century(w) == Some(c),
                 })
         });
-        if self.text.trim().is_empty() {
+        if self.text.trim().is_empty() && sort == Sort::Relevance {
             // A shelf stands by subject, a list by year.
             let shelf = self.century.is_some();
             works.sort_by_key(|w| {
@@ -293,7 +325,7 @@ impl App {
 
     fn works(&self, WorksArgs { query, from, count, ui }: WorksArgs) -> Answer<Value> {
         let mut list = self.list.lock().map_err(|_| FAILED)?;
-        if list.as_ref().is_none_or(|(last, _)| *last != query) {
+        if list.as_ref().is_none_or(|(last, _)| *last != query || (query.saved && from == 0)) {
             let found = query.run(self.library());
             *list = Some((query, found));
         }

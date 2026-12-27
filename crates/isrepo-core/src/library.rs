@@ -1,12 +1,14 @@
+use std::collections::HashSet;
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
 
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
 use crate::readers::READABLE;
-use crate::search::search;
+use crate::search::{fold, search, Keys};
 use crate::{parse_files, Block, Edition, Error, Filter, Result, Source, Work};
 
 /// Version of the catalog built into this release.
@@ -35,6 +37,8 @@ pub struct Library {
     works: Vec<Work>,
     elsewhere: Vec<Work>,
     sources: Vec<Source>,
+    /// Search keys of `works` and `elsewhere`, made at the first search.
+    keys: OnceLock<[Vec<Keys>; 2]>,
 }
 
 /// `ISREPO_HOME` if set, otherwise the user's data folder.
@@ -77,6 +81,7 @@ impl Library {
             works: serde_json::from_slice(index)?,
             elsewhere: other.works,
             sources,
+            keys: OnceLock::new(),
         })
     }
 
@@ -111,21 +116,52 @@ impl Library {
         self.sources.iter().find(|s| s.id == id)
     }
 
-    /// Works whose title, author or alias match every word of the query, best first.
-    /// An empty query returns every work the filter accepts. Works in Open Islamic Repo come
+    /// Works whose title, author or alias match every word of the query, best first. `"a phrase"` in
+    /// quotes must be there as it is, a `-word` must not. An empty query returns every work the
+    /// filter accepts. If the query is an ID, that work
+    /// comes first, and alone if it is written as `oir-11`. Works in Open Islamic Repo come
     /// before those of other repositories.
     pub fn search(&self, query: &str, filter: &Filter) -> Vec<&Work> {
-        let mut hits = search(&self.works, query, filter);
-        hits.extend(search(&self.elsewhere, query, filter));
+        let keys = self.keys.get_or_init(|| {
+            [&self.works, &self.elsewhere].map(|works| works.iter().map(Keys::new).collect())
+        });
+        let files = if filter.saved { self.saved_files() } else { HashSet::new() };
+        let saved = |w: &Work| {
+            w.sources.iter().any(|e| e.checksum_sha256.as_ref().is_some_and(|s| files.contains(s)))
+        };
+        let find = |query: &str| {
+            let mut hits = search(&self.works, &keys[0], query, filter, saved);
+            hits.extend(search(&self.elsewhere, &keys[1], query, filter, saved));
+            hits
+        };
+        let mut hits = find(query);
+        // A bare name such as "bukhari" is also an ID elsewhere, but not meant as one here.
+        let named = self.work(query).ok().filter(|w| w.is_ours() || query.contains(':'));
+        if let Some(named) = named {
+            if find("").iter().any(|w| w.id == named.id) {
+                if query.trim().to_lowercase().starts_with("oir-") {
+                    return vec![named];
+                }
+                hits.retain(|w| w.id != named.id);
+                hits.insert(0, named);
+            }
+        }
         hits
     }
 
-    /// Finds a work by ID (`oir-000023` or just `23`, `hadith-api:bukhari`), slug or upstream ID.
+    /// Checksums of the texts on this computer.
+    fn saved_files(&self) -> HashSet<String> {
+        let files = fs::read_dir(self.home.join("files")).into_iter().flatten().flatten();
+        files.filter_map(|f| f.file_name().into_string().ok()).collect()
+    }
+
+    /// Finds a work by ID (`oir-000023`, `oir-23` or just `23`, `hadith-api:bukhari`), slug or upstream ID.
     pub fn work(&self, key: &str) -> Result<&Work> {
         let key = key.trim();
-        let id = match key.parse::<u32>() {
+        let id = key.to_lowercase();
+        let id = match fold(id.strip_prefix("oir-").unwrap_or(&id)).parse::<u32>() {
             Ok(number) => format!("oir-{number:06}"),
-            Err(_) => key.to_lowercase(),
+            Err(_) => id,
         };
         self.all()
             .find(|w| {

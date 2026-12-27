@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use isrepo::app::shortcut::{set_launcher, Launcher};
 use isrepo_core::{
-    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Work,
+    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Work, Years,
 };
 use pyo3::exceptions::{PyConnectionError, PyLookupError, PyOSError, PyValueError};
 use pyo3::prelude::*;
@@ -51,14 +51,27 @@ fn main(py: Python<'_>, args: Vec<String>, python: PathBuf) -> u8 {
 }
 
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 fn search(
     query: &str,
     category: Option<String>,
     language: Option<String>,
     author: Option<String>,
     source: Option<String>,
+    title: Option<String>,
+    imprint: Option<String>,
+    died: Option<String>,
+    died_ce: Option<String>,
+    corrected: bool,
+    saved: bool,
+    sort: &str,
 ) -> PyResult<String> {
-    json(&library()?.search(query, &Filter { category, language, author, source }))
+    let years = |text: Option<String>| text.map(|t| t.parse::<Years>()).transpose().map_err(to_py);
+    let (died, died_ce) = (years(died)?, years(died_ce)?);
+    let sort = sort.parse().map_err(to_py)?;
+    let filter =
+        Filter { category, language, author, source, title, imprint, died, died_ce, corrected, saved, sort };
+    json(&library()?.search(query, &filter))
 }
 
 #[pyfunction]

@@ -1,4 +1,4 @@
-use isrepo_core::{export, parse, parse_files, ExportOptions, Filter, Format, Library};
+use isrepo_core::{export, parse, parse_files, ExportOptions, Filter, Format, Library, Sort};
 
 fn library() -> Library {
     Library::open(std::env::temp_dir().join("isrepo-test-home")).unwrap()
@@ -36,6 +36,54 @@ fn filters_and_looks_up() {
     assert!(library.related_to(work).iter().any(|(kind, _)| *kind == "commentary_on"));
     assert!(library.work("999999").is_err());
     assert!(library.edition(work, Some(0)).is_err());
+}
+
+#[test]
+fn searches_in_detail() {
+    let library = library();
+    let ids = |query: &str, filter: Filter| -> Vec<String> {
+        library.search(query, &filter).iter().map(|w| w.id.clone()).collect()
+    };
+    let all = Filter::default;
+    // An ID, in every way it is written.
+    for id in ["11", "oir-11", "oir-000011", "٠٠٠٠١١", "0204Shafici.Umm.JK000147-ara1", "0204-shafii-al-umm"]
+    {
+        assert_eq!(ids(id, all())[0], "oir-000011", "{id}");
+    }
+    assert!(!ids("11", Filter { category: Some("hadith".into()), ..all() }).contains(&"oir-000011".into()));
+    // Turkish and English spellings of a name find the same works.
+    for (one, two) in
+        [("gazali", "ghazali"), ("nevevi", "nawawi"), ("ibn hacer", "ibn hajar"), ("zehebi", "dhahabi")]
+    {
+        let by = |author: &str| ids("", Filter { author: Some(author.into()), ..all() });
+        assert!(by(one).len() > 5 && by(one) == by(two), "{one}: {} {}", by(one).len(), by(two).len());
+    }
+    // Phrases and words left out.
+    let sahih = ids("sahih", all());
+    let rest = ids("sahih -bukhari", all());
+    assert!(rest.len() < sahih.len() && !rest.contains(&"oir-000023".into()));
+    assert!(ids("\"صحيح البخاري\"", all()).len() < ids("صحيح البخاري", all()).len());
+    // Years in both calendars: Bukhari died in 256/870.
+    let died = |hijri: Option<&str>, ce: Option<&str>| {
+        let years = |text: Option<&str>| text.map(|t| t.parse().unwrap());
+        ids("bukhari", Filter { died: years(hijri), died_ce: years(ce), ..all() })
+    };
+    assert!(died(Some("250-260"), None).contains(&"oir-000023".into()));
+    assert!(died(None, Some("870")).contains(&"oir-000023".into()));
+    assert!(!died(Some("257-"), None).contains(&"oir-000023".into()));
+    let early = library.search("", &Filter { died: "-200".parse().ok(), sort: Sort::Newest, ..all() });
+    assert!(early.len() > 20 && early.iter().all(|w| w.author_death_hijri.unwrap() <= 200));
+    assert!(early
+        .windows(2)
+        .all(|w| w[0].is_ours() != w[1].is_ours() || w[0].author_death_hijri >= w[1].author_death_hijri));
+    // The printed edition, several values, and raw OCR.
+    assert!(
+        ids("umm", Filter { imprint: Some("دار المعرفة".into()), ..all() }).contains(&"oir-000011".into())
+    );
+    let count = |category: &str| ids("", Filter { category: Some(category.into()), ..all() }).len();
+    assert_eq!(count("hadith,rijal"), count("hadith") + count("rijal"));
+    assert!(ids("", Filter { corrected: true, ..all() }).len() < ids("", all()).len());
+    assert!(ids("", Filter { saved: true, ..all() }).len() < 50);
 }
 
 #[test]

@@ -11,7 +11,13 @@ const PER_LIST = 60;
 
 let info;
 let state = known(null);
-const query = { text: "", category: null, language: null, source: null, century: null };
+const query = { text: "", category: null, language: null, source: null, century: null, ...plainSearch() };
+let detailed = false;
+
+/** What the detailed search adds to a query. */
+function plainSearch() {
+  return { title: null, author: null, imprint: null, ce: false, from: null, to: null, corrected: false, saved: false, sort: null };
+}
 let open = null;
 
 // The reader's shelf and settings, written a moment after the last change.
@@ -51,11 +57,59 @@ function library() {
       h("div.filters", {},
         choose(t.subject, null, subjects, (v) => { query.category = v && [v]; }),
         choose(t.language, query.language, [["", t.all_lang], ...languages], (v) => { query.language = v; }),
+        h("button.plain.detail", { type: "button", "aria-expanded": String(detailed), "aria-controls": "detail", onclick: () => { detailed = !detailed; library(); } }, icon("detail"), h("span", {}, t.adv.open)),
         h("div.switch", { role: "group" }, ["shelves", "list"].map((v) =>
           h("button", { type: "button", "data-view": v, title: v === "list" ? t.v_list : t.v_shelf, "aria-label": v === "list" ? t.v_list : t.v_shelf,
-            onclick: () => { state.view = v; query.century = null; save(); fill(); } }, icon(v === "list" ? "contents" : "shelves")))))),
+            onclick: () => { state.view = v; query.century = null; if (v === "shelves") { query.text = ""; Object.assign(query, plainSearch(), { source: usual() }); } save(); library(); } }, icon(v === "list" ? "contents" : "shelves")))))),
+    detailed ? detail() : null,
     h("div.body", { id: "results" }));
   return fill();
+}
+
+const usual = () => (state.others ? null : "oir");
+const refined = () => query.source !== usual() || Object.entries(plainSearch()).some(([key, value]) => key !== "ce" && query[key] !== value);
+
+/** The fields of the detailed search. Every change searches at once. */
+function detail() {
+  const a = t.adv;
+  const later = () => { clearTimeout(stale); stale = setTimeout(fill, 250); };
+  const text = (key, label, hint) => h("label.field", {}, h("span", {}, label),
+    h("input", { type: "text", value: query[key] ?? "", placeholder: hint, dir: "auto", autocomplete: "off", spellcheck: "false", oninput: (e) => { query[key] = e.target.value.trim() || null; later(); } }));
+  // Arabic and Persian digits are years too.
+  const digits = (value) => value.replace(/[\u0660-\u0669\u06f0-\u06f9]/g, (d) => d.charCodeAt(0) & 15).replace(/\D/g, "");
+  const year = (key, label) => h("label.field", {}, h("span", {}, label),
+    h("input", { type: "text", inputmode: "numeric", maxlength: 4, dir: "ltr", autocomplete: "off", value: query[key] ?? "", oninput: (e) => { e.target.value = digits(e.target.value); query[key] = e.target.value ? Number(e.target.value) : null; later(); } }));
+  const choose = (label, value, options, onchange) => h("label.field", {}, h("span", {}, label),
+    h("select", { onchange: (e) => { onchange(e.target.value || null); fill(); } }, options.map(([id, name]) => h("option", { value: id, selected: id === (value ?? "") }, name))));
+  const tick = (key, label) => h("label.tick", {}, h("input", { type: "checkbox", checked: query[key], onchange: (e) => { query[key] = e.target.checked; fill(); } }), h("span", {}, label));
+  const calendar = h("div.segments", { role: "group", "aria-label": a.died }, [[false, a.ah], [true, a.ce]].map(([ce, name]) =>
+    h("button", { type: "button", "aria-pressed": String(query.ce === ce), onclick: (e) => {
+      query.ce = ce;
+      for (const b of calendar.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
+      if (query.from !== null || query.to !== null) fill();
+    } }, name)));
+  const sources = [["", a.sources], ["oir", "Open Islamic Repo"], ...info.sources.map((s) => [s.id, s.name])];
+  return h("section.detailed", { id: "detail", "aria-label": a.open },
+    text("title", a.title), text("author", a.author), text("imprint", a.imprint, a.imprint_ph),
+    h("fieldset.years", {}, h("legend", {}, a.died), calendar, year("from", a.from), year("to", a.to)),
+    choose(t.src, query.source, sources, (v) => { query.source = v; }),
+    choose(a.sort, query.sort, [["", a.best], ["oldest", a.oldest], ["newest", a.newest], ["title", a.title], ["author", a.author], ["longest", a.longest]], (v) => { query.sort = v; }),
+    h("div.ticks", {}, tick("corrected", a.corrected), tick("saved", a.saved)),
+    h("p.tip", {}, a.tip));
+}
+
+/** The choices of the detailed search in short, each with a way to drop it. */
+function chosen() {
+  const a = t.adv;
+  const chip = (label, drop) => h("button.chip", { type: "button", onclick: () => { drop(); library(); } }, h("bdi", {}, label), icon("close"));
+  const chips = [["title", a.title], ["author", a.author], ["imprint", a.imprint]].filter(([key]) => query[key]).map(([key, name]) => chip(`${name}: ${query[key]}`, () => { query[key] = null; }));
+  if (query.source !== usual()) chips.push(chip(query.source === "oir" ? "Open Islamic Repo" : info.sources.find((s) => s.id === query.source)?.name ?? a.sources, () => { query.source = usual(); }));
+  if (query.from !== null || query.to !== null) chips.push(chip(`${query.ce ? a.ce : a.ah} ${query.from ?? "…"} – ${query.to ?? "…"}`, () => { query.from = null; query.to = null; }));
+  if (query.corrected) chips.push(chip(a.corrected, () => { query.corrected = false; }));
+  if (query.saved) chips.push(chip(a.saved, () => { query.saved = false; }));
+  if (query.sort) chips.push(chip(query.sort === "title" || query.sort === "author" ? `${a.sort}: ${a[query.sort]}` : a[query.sort], () => { query.sort = null; }));
+  if (chips.length > 1) chips.push(h("button.clear", { type: "button", onclick: () => { Object.assign(query, plainSearch(), { source: usual() }); library(); } }, a.clear));
+  return chips;
 }
 
 const nearing = new IntersectionObserver((entries) => {
@@ -65,7 +119,7 @@ const nearing = new IntersectionObserver((entries) => {
 async function fill() {
   clearTimeout(stale);
   const turn = ++listed;
-  const listing = state.view === "list" || query.text.trim() || query.century !== null;
+  const listing = state.view === "list" || query.text.trim() || query.century !== null || refined();
   for (const b of document.querySelectorAll(".switch button")) b.setAttribute("aria-pressed", String((b.dataset.view === "list") === Boolean(listing)));
   const parts = listing ? await list(turn) : await shelves();
   if (turn !== listed) return;
@@ -73,7 +127,9 @@ async function fill() {
   const results = $("results");
   results.replaceChildren(...parts);
   for (const e of results.querySelectorAll("[data-near]")) nearing.observe(e);
-  $("library").scrollTop = 0;
+  // The fields of the detailed search stay where the reader is typing.
+  const top = detailed ? Math.max(results.offsetTop - document.querySelector("#library .head").offsetHeight, 0) : 0;
+  if ($("library").scrollTop > top) $("library").scrollTop = top;
 }
 
 async function shelves() {
@@ -122,7 +178,7 @@ async function list(turn) {
   const load = (from) => call("works", { query, from, count: PER_LIST, ui });
   const head = await load(0);
   if (turn !== listed) return [];
-  if (!head.total) return [h("p.empty", {}, t.none)];
+  if (!head.total) return [h("p.count", {}, chosen()), h("p.empty", {}, t.none)];
   const rows = h("div.rows");
   let shown = 0;
   const add = (page) => {
@@ -145,7 +201,7 @@ async function list(turn) {
     }
   } });
   const chip = query.century === null ? null : h("button.chip", { type: "button", onclick: () => { query.century = null; fill(); } }, century(query.century), icon("close"));
-  return [h("p.count", {}, chip, t.results.replace("{n}", number(head.total))), rows, end];
+  return [h("p.count", {}, chip, chosen(), t.results.replace("{n}", number(head.total))), rows, end];
 }
 
 // ---- The reader's own books ----

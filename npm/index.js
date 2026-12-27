@@ -21,7 +21,9 @@ function run(args) {
 
 const json = (args) => JSON.parse(run(["--json", ...args]));
 const option = (name, value) => (value === undefined || value === null ? [] : [`--${name}=${value}`]);
-const filter = (o) => [...option("category", o.category), ...option("language", o.language), ...option("author", o.author), ...option("source", o.source)];
+const filter = (o) => [...option("category", o.category), ...option("language", o.language), ...option("author", o.author), ...option("source", o.source),
+  ...option("title", o.title), ...option("imprint", o.imprint), ...option("died", o.died), ...option("died-ce", o.diedCe), ...option("sort", o.sort),
+  ...(o.corrected ? ["--corrected"] : []), ...(o.saved ? ["--saved"] : [])];
 
 function search(query = "", options = {}) {
   if (!String(query).trim()) return json(["list", ...filter(options)]);

@@ -31,7 +31,7 @@ pub use error::Error;
 pub use export::{export, ExportOptions, Format};
 pub use library::{default_home, Library};
 pub use readers::parse_files;
-pub use search::{fold, Filter};
+pub use search::{fold, Filter, Sort, Years};
 pub use text::{parse, Block, Kind, Part};
 
 pub type Result<T> = std::result::Result<T, Error>;

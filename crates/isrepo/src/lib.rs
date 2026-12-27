@@ -9,7 +9,7 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand};
 use isrepo_core::{
-    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Work,
+    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Sort, Work, Years,
 };
 use serde_json::{json, Value};
 
@@ -31,10 +31,11 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
-    /// Find works by title or author, in any script or spelling
+    /// Find works by title, author or ID, in any script or spelling
+    #[command(after_help = SEARCHES)]
     Search {
-        /// Words to look for
-        #[arg(required = true)]
+        /// Words or an ID to look for. "a phrase" in quotes is found as it is, a -word is left out
+        #[arg(required_unless_present_any = FILTERS)]
         query: Vec<String>,
         #[command(flatten)]
         filter: FilterArgs,
@@ -106,9 +107,34 @@ enum Command {
     },
 }
 
+/// Any of these is enough for a search without words.
+const FILTERS: [&str; 11] = [
+    "category",
+    "language",
+    "author",
+    "source",
+    "title",
+    "imprint",
+    "died",
+    "died_ce",
+    "corrected",
+    "saved",
+    "sort",
+];
+
+const SEARCHES: &str = "Examples:
+  isr search buhari
+  isr search oir-11
+  isr search 'sahih -bukhari' -c hadith,hadith-commentary
+  isr search '\"صحيح البخاري\"'
+  isr search --author gazali --sort oldest
+  isr search --died 150-300 -c fiqh
+  isr search --died-ce 1000-1111 -l fa
+  isr search umm --imprint 'دار المعرفة' --corrected";
+
 #[derive(Args)]
 struct FilterArgs {
-    /// Only this category, such as hadith, tafsir or fiqh
+    /// Only this category, such as hadith, tafsir or fiqh. Several with commas: hadith,rijal
     #[arg(short, long)]
     category: Option<String>,
     /// Only works with an edition in this language, such as ar or fa
@@ -120,6 +146,27 @@ struct FilterArgs {
     /// Only this archive, as listed by `isr sources`; oir for all of Open Islamic Repo
     #[arg(short, long)]
     source: Option<String>,
+    /// Only works with these words in the title
+    #[arg(short, long)]
+    title: Option<String>,
+    /// Only works with a text from this printed edition: publisher, editor, place or year
+    #[arg(short, long, value_name = "WORDS")]
+    imprint: Option<String>,
+    /// Hijri years in which the author died: 256, 150-300, 300- or -150
+    #[arg(short, long, value_name = "YEARS", allow_hyphen_values = true)]
+    died: Option<Years>,
+    /// The same in years of the Common Era
+    #[arg(long, value_name = "YEARS", allow_hyphen_values = true)]
+    died_ce: Option<Years>,
+    /// Only works with a text that is not raw OCR
+    #[arg(long)]
+    corrected: bool,
+    /// Only works with a text on this computer
+    #[arg(long)]
+    saved: bool,
+    /// relevance, oldest, newest, title, author or longest
+    #[arg(long, value_name = "ORDER")]
+    sort: Option<Sort>,
 }
 
 #[derive(Args)]
@@ -140,17 +187,17 @@ struct OutputArgs {
 
 impl FilterArgs {
     fn build(self, library: &Library) -> Result<Filter> {
-        if let Some(category) = &self.category {
+        for category in self.category.iter().flat_map(|c| c.split(',')).map(str::trim) {
             let mut known: Vec<&str> =
                 library.works().iter().chain(library.elsewhere()).map(|w| w.category.as_str()).collect();
             known.sort_unstable();
             known.dedup();
-            if !known.contains(&category.as_str()) {
+            if !known.contains(&category) {
                 let known = known.join(", ");
                 return Err(Error::Invalid(format!("no category \"{category}\"; there are: {known}")));
             }
         }
-        if let Some(source) = self.source.as_ref().filter(|s| *s != "oir") {
+        for source in self.source.iter().flat_map(|s| s.split(',')).map(str::trim).filter(|s| *s != "oir") {
             if library.source(source).is_none() {
                 return Err(Error::Invalid(format!("no archive \"{source}\"; see isr sources")));
             }
@@ -160,6 +207,13 @@ impl FilterArgs {
             language: self.language,
             author: self.author,
             source: self.source,
+            title: self.title,
+            imprint: self.imprint,
+            died: self.died,
+            died_ce: self.died_ce,
+            corrected: self.corrected,
+            saved: self.saved,
+            sort: self.sort.unwrap_or_default(),
         })
     }
 }
@@ -275,7 +329,8 @@ fn execute(cli: Cli) -> Result<()> {
             if cli.json {
                 works(out, &hits[..hits.len().min(limit)], true)?;
             } else if hits.is_empty() {
-                return Err(Error::NotFound(format!("nothing found for \"{query}\"")));
+                let what = if query.is_empty() { String::new() } else { format!(" for \"{query}\"") };
+                return Err(Error::NotFound(format!("nothing found{what}")));
             } else {
                 let (ours, others): (Vec<&Work>, Vec<&Work>) = hits.iter().partition(|w| w.is_ours());
                 for (group, name) in [(ours, ""), (others, "In other repositories")] {

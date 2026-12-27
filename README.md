@@ -52,6 +52,23 @@ isr search mesnevi
 isr search "ibn hacer" --category rijal
 ```
 
+Turkish, English and scholarly spellings of a name find the same works: `gazali`, `ghazali`, `Gazzâlî`. An ID is a question too, `isr search oir-11`. `"A phrase"` in quotes is found as it is, a `-word` is left out:
+
+```text
+isr search 'sahih -bukhari'
+```
+
+Narrow the search by title, author, archive, printed edition or the years in which the author died, in either calendar, and choose the order:
+
+```text
+isr search --author gazali --sort oldest
+isr search --died 150-300 --category fiqh,usul-al-fiqh
+isr search --died-ce 1000-1111 --language fa
+isr search umm --imprint "دار المعرفة" --corrected
+```
+
+`--corrected` leaves out raw OCR, `--saved` keeps to texts on your computer. The app has the same fields under "Detailed search".
+
 Look at a work, its editions and its commentaries. A work is named by its ID, `oir-000023`, or just `23`:
 
 ```text
@@ -125,6 +142,8 @@ import isrepo
 for work in isrepo.search("buhari"):
     print(work["id"], work["title"]["tr"])
 
+early = isrepo.search(category="fiqh", died="-300", sort="oldest")
+
 text = isrepo.export(23, "txt", links=False)
 turkish = isrepo.export(23, "txt", language="tr")
 path = isrepo.fetch(23)
@@ -136,6 +155,7 @@ path = isrepo.fetch(23)
 const isrepo = require("isrepo-js");
 
 const [work] = isrepo.search("buhari");
+const persian = isrepo.search("", { language: "fa", diedCe: "1000-1111" });
 const text = isrepo.exportText(work.id, "txt", { links: false });
 ```
 

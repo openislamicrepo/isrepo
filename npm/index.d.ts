@@ -42,14 +42,27 @@ export interface Source {
 }
 
 export interface Filter {
+  /** Several values with commas between them, as in "hadith,rijal". Also for language and source. */
   category?: string;
   language?: string;
   author?: string;
   /** ID of an archive, or "oir" for everything in Open Islamic Repo. */
   source?: string;
+  title?: string;
+  /** Words of the printed edition a text follows: publisher, editor, place or year. */
+  imprint?: string;
+  /** Hijri years in which the author died: 256, "150-300", "300-" or "-150". */
+  died?: number | string;
+  /** The same in years of the Common Era. */
+  diedCe?: number | string;
+  /** Leave out works that are only there as raw OCR. */
+  corrected?: boolean;
+  /** Only works with a text on this computer. */
+  saved?: boolean;
+  sort?: "relevance" | "oldest" | "newest" | "title" | "author" | "longest";
 }
 
-/** Works matching every word of the query, best first, those in Open Islamic Repo before others. An empty query lists all works. */
+/** Works matching every word of the query, best first, those in Open Islamic Repo before others. An empty query lists all works. The query may be an ID; "a phrase" in double quotes is found as it is, a -word is left out. */
 export function search(query?: string, options?: Filter & { limit?: number }): Work[];
 /** One work by ID ("oir-000023" or 23), slug or upstream ID. Throws if there is none. */
 export function work(key: string | number): Work;

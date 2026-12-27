@@ -21,13 +21,31 @@ def search(
     language: str | None = None,
     author: str | None = None,
     source: str | None = None,
+    title: str | None = None,
+    imprint: str | None = None,
+    died: str | int | None = None,
+    died_ce: str | int | None = None,
+    corrected: bool = False,
+    saved: bool = False,
+    sort: str = "relevance",
 ) -> list[dict[str, Any]]:
     """Works matching every word of the query, best first. An empty query lists all works.
 
-    Works in Open Islamic Repo come before those of other repositories. `source` limits the
-    search to one archive, or to "oir".
+    The query may be an ID. "A phrase" in double quotes is found as it is, a -word is left out.
+    Works in Open Islamic Repo come before those of other repositories.
+
+    `category`, `language` and `source` take several values with commas between them; `source` may
+    be "oir". `imprint` looks for words of the printed edition: publisher, editor, place or year.
+    `died` and `died_ce` are the years in which the author died, Hijri and Common Era: 256,
+    "150-300", "300-" or "-150". `corrected` leaves out raw OCR, `saved` keeps to texts on this
+    computer. `sort` is "relevance", "oldest", "newest", "title", "author" or "longest".
     """
-    return json.loads(_isrepo.search(query, category, language, author, source))
+    years = [None if y is None else str(y) for y in (died, died_ce)]
+    return json.loads(
+        _isrepo.search(
+            query, category, language, author, source, title, imprint, *years, corrected, saved, sort
+        )
+    )
 
 
 def work(key: str | int) -> dict[str, Any]:
