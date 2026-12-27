@@ -61,7 +61,7 @@ function library() {
         h("div.switch", { role: "group" }, ["shelves", "list"].map((v) =>
           h("button", { type: "button", "data-view": v, title: v === "list" ? t.v_list : t.v_shelf, "aria-label": v === "list" ? t.v_list : t.v_shelf,
             onclick: () => { state.view = v; query.century = null; if (v === "shelves") { query.text = ""; Object.assign(query, plainSearch(), { source: usual() }); } save(); library(); } }, icon(v === "list" ? "contents" : "shelves")))))),
-    detailed ? detail() : null,
+    ...(detailed ? [detail()] : []),
     h("div.body", { id: "results" }));
   return fill();
 }
