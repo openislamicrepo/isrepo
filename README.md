@@ -75,6 +75,8 @@ Look at a work, its editions and its commentaries. A work is named by its ID, `o
 isr show 23
 ```
 
+Every work has a lasting link made of its ID, `https://openislamicrepo.com/oir-000023`. `isr show` prints it, and the app can copy and share it.
+
 Download a text. It is checked against its published SHA-256:
 
 ```text

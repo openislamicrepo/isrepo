@@ -1,6 +1,7 @@
 // Reading a text. Only the passages around the reader's place are in the page: some texts
 // have a hundred thousand.
 import { h, button, call, t, icon, dressText, inLanguage, marked, SIZES, megabytes, number, plain, report } from "./lib.js";
+import { address, sharing } from "./share.js";
 
 const CHUNK = 60;
 const KEPT = 8;
@@ -42,6 +43,7 @@ export function reader(section, { state, save, work, edition, start, query }) {
     h("div.name", {}, h("strong", { dir: "auto" }, work.title), h("small", { dir: "auto" }, work.author)),
     button("search", t.find, () => finding(finder.hidden)),
     button("contents", t.contents, () => side(panel.hidden), { hidden: true }),
+    address(work) ? button("share", t.share.share, () => sharing(work)) : null,
     button("text", t.size, () => { look.hidden = !look.hidden; }));
   const foot = h("footer.foot", {}, slider, where);
   section.replaceChildren(h("div.desk", {}, panel, h("div.page", {}, bar, finder, look, scroller, foot)));

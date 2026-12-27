@@ -490,6 +490,9 @@ fn show(out: &mut dyn Write, library: &Library, work: &Work) -> Result<()> {
         "{:<12} {}\n{:<12} {}\n{:<12} {}",
         "ID", work.id, "Slug", work.slug, "Category", work.category
     )?;
+    if work.is_ours() {
+        writeln!(out, "{:<12} https://openislamicrepo.com/{}", "Link", work.id)?;
+    }
     for relation in work.relations.iter().filter(|r| r.kind != "same_as") {
         let target = library.work(&relation.target)?;
         writeln!(out, "{:<12} {} ({})", words(&relation.kind), target.title(), target.id)?;

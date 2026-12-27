@@ -2,6 +2,7 @@ import { save as saveText, visit } from "./bridge.js";
 import { h, button, icon, call, t, ui, speak, MENU, SCALES, GROUPS, category, century, died, groupOf, inLanguage, languageName, megabytes, number, report, toast } from "./lib.js";
 import { cover, row, spine } from "./books.js";
 import { reader } from "./reader.js";
+import { lasting } from "./share.js";
 import { known, settings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
@@ -262,10 +263,12 @@ async function work(id) {
         w.original ? h("p.original", inLanguage(w.original_language), w.original) : null,
         h("p.who", { dir: "auto" }, w.author),
         h("p.facts", {}, [category(w.category), died(w), w.id].filter(Boolean).map((f) => h("span", {}, f))),
+        lasting(w, "beside"),
         h("div.actions", {},
           best ? h("a.main", { href: `#/r/${id}/${best.index}` }, last ? t.cont : t.read, last || best.saved ? null : h("small", {}, megabytes(best.size))) : null,
           star,
           best ? h("button.plain", { type: "button", onclick: () => exporting(w, best) }, icon("out"), h("span", {}, t.export)) : null))),
+    lasting(w, "below"),
     h("div.body", {},
       w.copies.length ? h("section", {}, h("h2", {}, t.same), h("div.rows", {}, w.copies.map((c) => row(c, info.sources.find((s) => s.id === (c.ours ? "openiti" : c.id.split(":")[0]))?.name)))) : null,
       h("section", {}, h("header.line", {}, h("h2", {}, t.editions), filter), table),

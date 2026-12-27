@@ -404,3 +404,19 @@ kbd{font:700 .9375rem/1 ui-monospace,"Cascadia Code","DejaVu Sans Mono",Menlo,mo
   .years .segments{grid-column:1/-1;width:100%}
   .years .segments button{flex:1}
 }
+
+/* The lasting link of a work */
+.lasting{display:flex;align-items:center;flex-wrap:wrap;max-width:max-content;margin-top:.9rem;padding-inline-start:1rem;background:var(--sheet);border:1px solid var(--line);border-radius:var(--round)}
+.lasting>span{color:var(--soft);font-size:.9375rem;margin-inline-end:.7rem}
+.lasting>a{flex:0 1 auto;min-width:0;overflow-wrap:anywhere;font-weight:700;color:var(--cobalt);margin-inline-end:.4rem;padding:.3rem 0}
+dialog .address{padding:.7rem .9rem;background:var(--ground);border-radius:var(--field);overflow-wrap:anywhere;text-align:left;user-select:text;-webkit-user-select:text}
+.ways{display:grid;grid-template-columns:repeat(auto-fit,minmax(7rem,1fr));gap:.6rem}
+.ways>:nth-child(-n+2){grid-column:1/-1}
+.ways>:nth-child(5):last-child{grid-column:1/-1}
+.lasting.below{display:none}
+@media (max-width:760px){
+  .lasting.beside{display:none}
+  .lasting.below{display:flex;flex-wrap:nowrap;max-width:none;margin:.2rem var(--edge) 0}
+  .lasting>span{display:none}
+  .lasting>a{flex:1}
+}
