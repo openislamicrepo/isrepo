@@ -59,7 +59,8 @@ jobs:
           - { runner: ubuntu-latest, name: linux-x64, target: x86_64-unknown-linux-gnu }
           - { runner: ubuntu-24.04-arm, name: linux-arm64, target: aarch64-unknown-linux-gnu }
           - { runner: macos-15-intel, name: darwin-x64, target: x86_64-apple-darwin }
-          - { runner: macos-latest, name: darwin-arm64, target: aarch64-apple-darwin }
+          # On Intel too: GitHub often has no Mac with an Apple chip to give.
+          - { runner: macos-15-intel, name: darwin-arm64, target: aarch64-apple-darwin }
           - { runner: windows-latest, name: win32-x64, target: x86_64-pc-windows-msvc }
     runs-on: ${{ matrix.runner }}
     name: build ${{ matrix.name }}
@@ -83,6 +84,7 @@ jobs:
           mkdir -p "out/${{ matrix.name }}"
           cp target/${{ matrix.target }}/release/isr${{ runner.os == 'Windows' && '.exe' || '' }} "out/${{ matrix.name }}/"
       - name: Try the program
+        if: matrix.name != 'darwin-arm64'
         run: |
           isr="out/${{ matrix.name }}/isr"
           "$isr" --version
@@ -221,7 +223,7 @@ jobs:
     needs: [test, release]
     if: ${{ !cancelled() && needs.release.result == 'success' }}
     continue-on-error: true
-    runs-on: macos-latest
+    runs-on: macos-15-intel
     name: desktop macos
     permissions:
       contents: write
