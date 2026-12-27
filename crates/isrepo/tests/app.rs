@@ -81,7 +81,42 @@ fn finds_works_and_keeps_the_shelf_of_the_reader() {
     assert_eq!(call("shelf", Value::Null).unwrap()["bytes"], 0);
     assert_eq!(call("nothing", Value::Null), Err("failed"));
     assert_eq!(call("work", json!({"id": "oir-999999", "ui": "en"})).unwrap_err(), "failed");
+    let file = home.join("files");
+    std::fs::create_dir_all(&file).unwrap();
+    std::fs::write(file.join("a"), "text").unwrap();
+    call("clear", Value::Null).unwrap();
+    assert_eq!(std::fs::read_dir(file).unwrap().count(), 0);
+    let (name, backup) = app.export(json!({"backup": true}), &|_| ()).unwrap();
+    assert_eq!((name.as_str(), &*backup), ("isrepo-backup.json", &br#"{"theme":"dark"}"#[..]));
     std::fs::remove_dir_all(home).unwrap();
+}
+
+/// Browsers open several connections at once, and leave some of them unused.
+#[test]
+fn no_connection_waits_for_another() {
+    let app = start("crowd");
+    let idle: Vec<_> = (0..12).map(|_| TcpStream::connect(&app.1).unwrap()).collect();
+    std::thread::scope(|scope| {
+        for _ in 0..24 {
+            scope.spawn(|| assert_eq!(app.ask("GET", "/app.js", &app.1, "", "").0, 200));
+        }
+    });
+    drop(idle);
+}
+
+#[test]
+fn every_language_has_every_sentence() {
+    let texts: Vec<Value> = PAGE
+        .get_dir("lang")
+        .unwrap()
+        .files()
+        .map(|f| serde_json::from_slice(f.contents()).unwrap())
+        .collect();
+    let keys = |v: &Value| v.as_object().unwrap().keys().cloned().collect::<Vec<_>>();
+    for text in &texts {
+        assert_eq!(keys(text), keys(&texts[0]));
+        assert_eq!(keys(&text["set"]), keys(&texts[0]["set"]));
+    }
 }
 
 #[test]

@@ -1,5 +1,6 @@
 use std::path::PathBuf;
 
+use isrepo::app::shortcut::{set_launcher, Launcher};
 use isrepo_core::{
     default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Work,
 };
@@ -39,8 +40,13 @@ fn choose<'a>(
     }
 }
 
+/// `python` is the interpreter that a shortcut has to start.
 #[pyfunction]
-fn main(py: Python<'_>, args: Vec<String>) -> u8 {
+fn main(py: Python<'_>, args: Vec<String>, python: PathBuf) -> u8 {
+    if !python.as_os_str().is_empty() {
+        let args = ["-m", "isrepo", "app", "--from-shortcut"].map(Into::into).to_vec();
+        set_launcher(Launcher { program: python, args, in_menu: false });
+    }
     py.detach(|| isrepo::run(args))
 }
 

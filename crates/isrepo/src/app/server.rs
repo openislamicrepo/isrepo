@@ -4,7 +4,8 @@
 //! only the opened page knows, so no other site or user can ask for anything.
 
 use std::collections::HashMap;
-use std::io::{self, Read, Write};
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{TcpListener, TcpStream};
 use std::path::PathBuf;
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,13 +13,16 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use tiny_http::{Header, Method, Request, Response, Server};
 
 use super::{App, PAGE};
 
 /// After the last window is closed the program waits this long, as a page also goes away to load again.
 const LEAVE_AFTER: Duration = Duration::from_secs(4);
 const FIRST_VISIT: Duration = Duration::from_secs(120);
+/// A browser opens connections ahead of need and may never use them.
+const PATIENCE: Duration = Duration::from_secs(20);
+const LONGEST_HEAD: u64 = 32 << 10;
+const LONGEST_BODY: u64 = 4 << 20;
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
     img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
     frame-ancestors 'none'";
@@ -45,9 +49,8 @@ struct Shared {
 
 /// Runs the app until its window is closed.
 pub fn serve(app: App, port: u16, window: Window) -> io::Result<()> {
-    let server = Server::http(("127.0.0.1", port)).map_err(io::Error::other)?;
-    let port = server.server_addr().to_ip().map(|a| a.port()).unwrap_or(port);
-    let host = format!("127.0.0.1:{port}");
+    let listener = TcpListener::bind(("127.0.0.1", port))?;
+    let host = listener.local_addr()?.to_string();
     let shared = Arc::new(Shared {
         app,
         key: random()?,
@@ -57,6 +60,16 @@ pub fn serve(app: App, port: u16, window: Window) -> io::Result<()> {
         last_seen: Mutex::new(None),
     });
     let address = format!("http://{host}/?key={}", shared.key);
+    let served = shared.clone();
+    std::thread::spawn(move || {
+        // Each connection has a thread of its own, so none can wait for another.
+        for stream in listener.incoming().flatten() {
+            let shared = served.clone();
+            std::thread::spawn(move || {
+                let _ = answer(&shared, stream);
+            });
+        }
+    });
     let shown = match window {
         Window::Own => open_window(&address) || open::that_detached(&address).is_ok(),
         Window::Tab => open::that_detached(&address).is_ok(),
@@ -73,12 +86,7 @@ pub fn serve(app: App, port: u16, window: Window) -> io::Result<()> {
 
     let started = Instant::now();
     loop {
-        if let Some(request) = server.recv_timeout(Duration::from_millis(500))? {
-            let shared = shared.clone();
-            std::thread::spawn(move || {
-                let _ = answer(&shared, request);
-            });
-        }
+        std::thread::sleep(Duration::from_millis(500));
         if window == Window::None || shared.windows.load(Ordering::Relaxed) > 0 {
             continue;
         }
@@ -95,64 +103,118 @@ fn random() -> io::Result<String> {
     Ok(bytes.iter().map(|b| format!("{b:02x}")).collect())
 }
 
-fn header(name: &str, value: &str) -> Header {
-    Header::from_bytes(name, value).expect("a valid header")
+/// What a browser asks for. A connection carries one request.
+struct Request {
+    stream: TcpStream,
+    method: String,
+    address: String,
+    host: Option<String>,
+    key: Option<String>,
+    body: Vec<u8>,
 }
 
-fn field<'a>(request: &'a Request, name: &'static str) -> Option<&'a str> {
-    request.headers().iter().find(|h| h.field.equiv(name)).map(|h| h.value.as_str())
-}
-
-fn refuse(request: Request, code: u16) -> io::Result<()> {
-    request.respond(Response::empty(code))
-}
-
-fn answer(shared: &Shared, mut request: Request) -> io::Result<()> {
-    // Another site could give its own name to this address; it is known by the name it asks for.
-    if field(&request, "Host") != Some(&shared.host) {
-        return refuse(request, 403);
-    }
-    let address = request.url().to_owned();
-    let (path, query) = address.split_once('?').unwrap_or((&address, ""));
-    let known = field(&request, "X-Isrepo-Key") == Some(&shared.key);
-    match (request.method(), path) {
-        (Method::Get, "/alive") if known => alive(shared, request),
-        (Method::Post, _) if known => {
-            let Some(command) = path.strip_prefix("/call/").map(str::to_owned) else {
-                return refuse(request, 404);
+impl Request {
+    fn read(stream: TcpStream) -> io::Result<Request> {
+        let broken = || io::Error::from(io::ErrorKind::InvalidData);
+        stream.set_read_timeout(Some(PATIENCE))?;
+        let mut reader = BufReader::new(stream.try_clone()?);
+        let mut head = reader.by_ref().take(LONGEST_HEAD);
+        let mut line = String::new();
+        head.read_line(&mut line)?;
+        let mut words = line.split_whitespace().map(str::to_owned);
+        let (method, address) = (words.next().ok_or_else(broken)?, words.next().ok_or_else(broken)?);
+        let (mut host, mut key, mut length) = (None, None, 0);
+        loop {
+            line.clear();
+            if head.read_line(&mut line)? == 0 {
+                return Err(broken());
+            }
+            let Some((name, value)) = line.trim_end().split_once(':') else {
+                if line.trim_end().is_empty() {
+                    break;
+                }
+                return Err(broken());
             };
-            let mut body = Vec::new();
-            request.as_reader().take(4 << 20).read_to_end(&mut body)?;
-            let args = serde_json::from_slice(&body).unwrap_or(Value::Null);
-            call(shared, request, &command, args)
+            let value = value.trim();
+            match name.to_ascii_lowercase().as_str() {
+                "host" => host = Some(value.to_owned()),
+                "x-isrepo-key" => key = Some(value.to_owned()),
+                "content-length" => length = value.parse().map_err(|_| broken())?,
+                _ => {}
+            }
         }
-        (Method::Get, _) => match path.strip_prefix("/file/") {
+        if length > LONGEST_BODY {
+            return Err(broken());
+        }
+        let mut body = vec![0; length as usize];
+        reader.read_exact(&mut body)?;
+        Ok(Request { stream, method, address, host, key, body })
+    }
+
+    fn respond(mut self, status: &str, headers: &[(&str, &str)], body: &[u8]) -> io::Result<()> {
+        let mut head =
+            format!("HTTP/1.1 {status}\r\nContent-Length: {}\r\nConnection: close\r\n", body.len());
+        for (name, value) in headers {
+            head.push_str(&format!("{name}: {value}\r\n"));
+        }
+        head.push_str("\r\n");
+        self.stream.write_all(head.as_bytes())?;
+        if self.method != "HEAD" {
+            self.stream.write_all(body)?;
+        }
+        self.stream.flush()
+    }
+
+    fn refuse(self) -> io::Result<()> {
+        self.respond("403 Forbidden", &[], b"")
+    }
+
+    fn missing(self) -> io::Result<()> {
+        self.respond("404 Not Found", &[], b"")
+    }
+}
+
+fn answer(shared: &Shared, stream: TcpStream) -> io::Result<()> {
+    let mut request = Request::read(stream)?;
+    // Another site could give its own name to this address; it is known by the name it asks for.
+    if request.host.as_ref() != Some(&shared.host) {
+        return request.refuse();
+    }
+    let address = std::mem::take(&mut request.address);
+    let (path, query) = address.split_once('?').unwrap_or((&address, ""));
+    let known = request.key.as_ref() == Some(&shared.key);
+    match (request.method.as_str(), path) {
+        ("GET", "/alive") if known => alive(shared, request),
+        ("POST", _) if known => {
+            let Some(command) = path.strip_prefix("/call/") else { return request.missing() };
+            let args = serde_json::from_slice(&request.body).unwrap_or(Value::Null);
+            call(shared, request, command, args)
+        }
+        ("GET", _) => match path.strip_prefix("/file/") {
             Some(name) => {
                 let file = shared.files.lock().ok().and_then(|mut files| files.remove(name));
                 // The browser itself asks for a file to save, so the key is in the address here.
                 match file.filter(|_| query == format!("key={}", shared.key)) {
-                    Some((name, data)) => request.respond(
-                        Response::from_data(data)
-                            .with_header(header("Content-Type", "application/octet-stream"))
-                            .with_header(header(
-                                "Content-Disposition",
-                                &format!("attachment; filename=\"{name}\""),
-                            )),
-                    ),
-                    None => refuse(request, 404),
+                    Some((name, data)) => {
+                        let saved_as = format!("attachment; filename=\"{name}\"");
+                        let headers = [
+                            ("Content-Type", "application/octet-stream"),
+                            ("Content-Disposition", &saved_as),
+                        ];
+                        request.respond("200 OK", &headers, &data)
+                    }
+                    None => request.missing(),
                 }
             }
             None => page(request, path),
         },
-        _ => refuse(request, 403),
+        _ => request.refuse(),
     }
 }
 
 fn page(request: Request, path: &str) -> io::Result<()> {
     let name = if path == "/" { "index.html" } else { path.trim_start_matches('/') };
-    let Some(file) = PAGE.get_file(name) else {
-        return refuse(request, 404);
-    };
+    let Some(file) = PAGE.get_file(name) else { return request.missing() };
     let kind = match name.rsplit('.').next() {
         Some("html") => "text/html; charset=utf-8",
         Some("js") => "text/javascript; charset=utf-8",
@@ -170,19 +232,18 @@ fn page(request: Request, path: &str) -> io::Result<()> {
         ("Referrer-Policy", "no-referrer"),
         ("Cache-Control", "no-cache"),
     ];
-    let response = Response::from_data(file.contents());
-    request.respond(headers.iter().fold(response, |r, (name, value)| r.with_header(header(name, value))))
+    request.respond("200 OK", &headers, file.contents())
 }
 
 /// A body sent line by line, so that the page can follow a download.
-struct Lines(Mutex<Box<dyn Write + Send>>);
+struct Lines(Mutex<TcpStream>);
 
 impl Lines {
     fn start(request: Request) -> io::Result<Lines> {
-        let mut out = request.into_writer();
+        let mut out = request.stream;
         out.write_all(
             b"HTTP/1.1 200 OK\r\nContent-Type: application/x-ndjson\r\nCache-Control: no-store\r\n\
-              X-Content-Type-Options: nosniff\r\nTransfer-Encoding: chunked\r\n\r\n",
+              X-Content-Type-Options: nosniff\r\nConnection: close\r\nTransfer-Encoding: chunked\r\n\r\n",
         )?;
         Ok(Lines(Mutex::new(out)))
     }

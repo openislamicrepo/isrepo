@@ -30,6 +30,15 @@ It comes with every one of the packages above and needs nothing else. It opens i
 
 `pip` also installs `isrepo-app`, which opens it without a terminal.
 
+Want to open it with a click? Turn on a shortcut in Settings, or from the command line:
+
+```sh
+isr app --shortcut         # on the desktop and in the menu of programs
+isr app --remove-shortcut
+```
+
+Settings also has the paper, typeface, line spacing and width for reading, what is chosen when you export, the catalogue update, the texts on your computer, and a backup of your favourites and reading places.
+
 Prefer an installer? Every [release](https://github.com/openislamicrepo/isrepo/releases) has the app as a program of its own: `deb`, `rpm` and AppImage for Linux, a setup file for Windows, a `dmg` for macOS and an archive for FreeBSD. The Windows and macOS files are not signed by a paid certificate, so the system asks before it opens them the first time.
 
 ## Use

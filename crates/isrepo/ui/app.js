@@ -1,7 +1,8 @@
 import { save as saveText, visit } from "./bridge.js";
-import { h, button, icon, call, t, ui, speak, MENU, GROUPS, category, century, died, groupOf, inLanguage, languageName, megabytes, number, report, toast } from "./lib.js";
+import { h, button, icon, call, t, ui, speak, MENU, SCALES, GROUPS, category, century, died, groupOf, inLanguage, languageName, megabytes, number, report, toast } from "./lib.js";
 import { cover, row, spine } from "./books.js";
 import { reader } from "./reader.js";
+import { known, settings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
 const VIEWS = ["library", "mine", "settings", "work", "reader"];
@@ -9,7 +10,7 @@ const PER_SHELF = 40;
 const PER_LIST = 60;
 
 let info;
-let state = { language: null, theme: "auto", size: 1, view: "shelves", favourites: [], recent: [] };
+let state = known(null);
 const query = { text: "", category: null, language: null, source: null, century: null };
 let open = null;
 
@@ -25,6 +26,7 @@ function save(read) {
 
 function dress() {
   document.documentElement.dataset.theme = state.theme;
+  document.documentElement.style.fontSize = `${SCALES[state.scale] * 100}%`;
 }
 
 // ---- Library ----
@@ -253,7 +255,7 @@ function edition(w, e) {
 
 function exporting(w, e) {
   const dialog = $("dialog");
-  const choice = { format: "txt", links: true, ids: true, pages: false };
+  const choice = { ...state.export };
   const format = (f) => h("label", {}, h("input", { type: "radio", name: "format", value: f, checked: f === choice.format, onchange: () => { choice.format = f; } }), h("span", {}, f));
   const tick = (key, label) => h("label.tick", {}, h("input", { type: "checkbox", checked: choice[key], onchange: (x) => { choice[key] = x.target.checked; } }), h("span", {}, label));
   const bar = h("progress", { max: e.size || 1, value: 0, hidden: true, "aria-label": t.loading });
@@ -281,19 +283,15 @@ function exporting(w, e) {
 
 // ---- Settings ----
 
-function settings() {
-  const theme = (id, label) => h("button", { type: "button", "aria-pressed": String(state.theme === id), onclick: () => { state.theme = id; save(); dress(); settings(); } }, label);
-  // The names stand on one side for all languages, so the list can be read down.
-  const language = ([id, name]) => h("button", { type: "button", lang: id, "aria-pressed": String(id === ui), onclick: async () => { state.language = id; save(); await speak(id); navigation(); await library(); settings(); } }, h("bdi", {}, name));
-  $("settings").replaceChildren(
-    h("header.head", {}, h("div.strip", { "aria-hidden": "true" }), h("h1", {}, t.settings)),
-    h("div.body", {},
-      h("section", {}, h("h2", {}, t.theme), h("div.segments", {}, theme("auto", t.t_auto), theme("light", t.t_light), theme("dark", t.t_dark))),
-      h("section", {}, h("h2", {}, t.language), h("div.tongues", { dir: "ltr" }, Object.entries(MENU).map(language))),
-      h("section.about", {}, h("h2", {}, "isrepo ", h("small", {}, info.version)), t.about.map((p) => h("p", {}, p)), h("p", {}, t.lic),
-        h("dl", {}, info.sources.map((s) => [h("dt", {}, h("a", { href: s.url }, s.name)), h("dd", {}, [number(s.editions), s.license].filter(Boolean).join(t.comma))])),
-        h("p", {}, h("a", { href: "https://openislamicrepo.com" }, "openislamicrepo.com")),
-        h("p.dua", {}, t.dua))));
+/** Brings the rest of the app in line with a changed setting. */
+async function refresh(what) {
+  if (what === "dress") dress();
+  if (what === "names") navigation();
+  if (what === "catalog") info = await call("boot");
+  if (what === "library" || what === "catalog") {
+    query.source = state.others ? null : "oir";
+    await library();
+  }
 }
 
 // ---- Moving around ----
@@ -313,7 +311,7 @@ async function go() {
   if ($("dialog").open) $("dialog").close();
   try {
     if (name === "mine") await mine();
-    if (name === "settings") settings();
+    if (name === "settings") settings($("settings"), a, { state, info, save, refresh });
     if (name === "work") await work(decodeURIComponent(a));
     if (name === "reader") {
       const id = decodeURIComponent(a);
@@ -339,9 +337,13 @@ async function go() {
 addEventListener("hashchange", go);
 addEventListener("keydown", (event) => {
   if (open) return open.key(event);
-  if (event.key === "/" && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && !$("library").hidden) {
+  if (event.key === "/" && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && !$("dialog").open) {
     event.preventDefault();
-    document.querySelector(".search input").focus();
+    const focus = () => document.querySelector(".search input").focus();
+    if ($("library").hidden) {
+      addEventListener("hashchange", () => setTimeout(focus), { once: true });
+      location.hash = "#/";
+    } else focus();
   }
   if (event.key === "Escape" && document.body.dataset.view === "work" && !$("dialog").open) history.back();
 });
@@ -354,12 +356,22 @@ addEventListener("click", (event) => {
 
 (async () => {
   info = await call("boot");
-  state = { ...state, ...info.state };
+  state = known(info.state);
+  query.source = state.others ? null : "oir";
   dress();
   const wanted = state.language ?? navigator.languages.map((l) => l.split("-")[0]).find((l) => l in MENU) ?? "en";
   await speak(wanted in MENU ? wanted : "en");
   document.body.classList.toggle("mobile", info.mobile);
   navigation();
   await library();
+  if (location.hash.length < 3) {
+    const last = state.recent[0];
+    if (state.start === "mine") history.replaceState(null, "", "#/mine");
+    if (state.start === "last" && last) {
+      // The library stays behind the book, so that "back" leads there.
+      history.replaceState(null, "", "#/");
+      history.pushState(null, "", `#/r/${last.id}/${last.edition}`);
+    }
+  }
   await go();
 })();

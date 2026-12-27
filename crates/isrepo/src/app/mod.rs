@@ -3,6 +3,7 @@
 
 mod net;
 mod server;
+pub mod shortcut;
 mod text;
 mod view;
 
@@ -10,7 +11,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, RwLock};
 
 use isrepo_core::{export as write_text, Edition, ExportOptions, Filter, Format, Library, Work};
 use serde::de::DeserializeOwned;
@@ -47,8 +48,9 @@ impl From<Failure> for &'static str {
 
 /// An open library with what the reader has on the screen.
 pub struct App {
-    /// Lives as long as the program: the catalog does not change while it runs.
-    library: &'static Library,
+    /// Lives as long as the program. A newer catalog takes its place, and the old one stays for what
+    /// is still being read.
+    library: RwLock<&'static Library>,
     /// Where the reader's shelf, places and settings are kept.
     state: PathBuf,
     mobile: bool,
@@ -138,7 +140,7 @@ impl App {
     pub fn open(home: PathBuf, state: PathBuf, mobile: bool) -> isrepo_core::Result<App> {
         let library = Box::leak(Box::new(Library::open(home)?));
         Ok(App {
-            library,
+            library: RwLock::new(library),
             state,
             mobile,
             text: Mutex::default(),
@@ -155,6 +157,10 @@ impl App {
         App::open(home, folder.join("app.json"), false)
     }
 
+    fn library(&self) -> &'static Library {
+        *self.library.read().unwrap_or_else(|broken| broken.into_inner())
+    }
+
     /// Answers a command of the page.
     pub fn call(&self, command: &str, args: Value, progress: Progress) -> Answer<Value> {
         match command {
@@ -163,12 +169,12 @@ impl App {
             "works" => self.works(read(args)?),
             "centuries" => self.centuries(read(args["query"].clone())?),
             "work" => {
-                let work = self.library.work(&word(&args, "id")?).map_err(|_| FAILED)?;
-                give(view::details(self.library, work, &word(&args, "ui")?))
+                let work = self.library().work(&word(&args, "id")?).map_err(|_| FAILED)?;
+                give(view::details(self.library(), work, &word(&args, "ui")?))
             }
             "rows" => {
                 let (ids, ui): (Vec<String>, _) = (read(args["ids"].clone())?, word(&args, "ui")?);
-                let works = ids.iter().filter_map(|id| self.library.work(id).ok());
+                let works = ids.iter().filter_map(|id| self.library().work(id).ok());
                 give(works.map(|w| view::row(w, &ui)).collect::<Vec<_>>())
             }
             "keep" => {
@@ -198,18 +204,65 @@ impl App {
             "remove" => {
                 let Chosen { id, edition } = read(args)?;
                 let (_, chosen) = self.edition(&id, edition)?;
-                let file = net::file(self.library.home(), chosen).ok_or(FAILED)?;
+                let file = net::file(self.library().home(), chosen).ok_or(FAILED)?;
                 if file.exists() {
                     fs::remove_file(file).map_err(|_| FAILED)?;
                 }
                 Ok(Value::Null)
             }
+            "clear" => self.clear(),
+            "folder" => {
+                let folder = self.library().home();
+                fs::create_dir_all(folder).map_err(|_| FAILED)?;
+                open::that_detached(folder).map(|()| Value::Null).map_err(|_| FAILED)
+            }
+            "update" => self.update(),
+            "shortcuts" => Ok(self.shortcuts()),
+            "shortcut" => {
+                let place = shortcut::Place::from_name(&word(&args, "place")?).ok_or(FAILED)?;
+                if args["on"] == true {
+                    shortcut::add(place, self.library().home()).map_err(|_| "unwritable")?;
+                } else {
+                    shortcut::remove(place).map_err(|_| "unwritable")?;
+                }
+                Ok(self.shortcuts())
+            }
             _ => Err(FAILED),
         }
     }
 
+    /// Whether there is a shortcut in each place; `null` where there cannot be one.
+    fn shortcuts(&self) -> Value {
+        let known = |place| if self.mobile { None } else { shortcut::exists(place) };
+        json!({ "desktop": known(shortcut::Place::Desktop), "menu": known(shortcut::Place::Menu) })
+    }
+
+    /// Fetches the latest catalog and uses it from now on.
+    fn update(&self) -> Answer<Value> {
+        let mut fresh = Library::open(self.library().home()).map_err(|_| FAILED)?;
+        let updated = fresh.update().map_err(|error| match error {
+            isrepo_core::Error::Network(_) => "offline",
+            _ => FAILED,
+        })?;
+        let version = fresh.version().to_owned();
+        if updated {
+            *self.library.write().map_err(|_| FAILED)? = Box::leak(Box::new(fresh));
+            *self.list.lock().map_err(|_| FAILED)? = None;
+        }
+        Ok(json!({ "updated": updated, "version": version }))
+    }
+
+    /// Takes every downloaded text off this device.
+    fn clear(&self) -> Answer<Value> {
+        let files = fs::read_dir(self.library().home().join("files")).into_iter().flatten().flatten();
+        for file in files.filter(|f| f.file_type().is_ok_and(|t| t.is_file())) {
+            fs::remove_file(file.path()).map_err(|_| FAILED)?;
+        }
+        Ok(Value::Null)
+    }
+
     fn boot(&self) -> Answer<Value> {
-        let library = self.library;
+        let library = self.library();
         let state = fs::read(&self.state).ok().and_then(|data| serde_json::from_slice::<Value>(&data).ok());
         let mut languages: BTreeMap<&str, usize> = BTreeMap::new();
         for language in library.works().iter().chain(library.elsewhere()).flat_map(|w| &w.languages) {
@@ -221,6 +274,7 @@ impl App {
             "works": library.works().len(),
             "elsewhere": library.elsewhere().len(),
             "mobile": self.mobile,
+            "folder": library.home(),
             "sources": view::in_use(library),
             "languages": languages,
             "state": state,
@@ -240,7 +294,7 @@ impl App {
     fn works(&self, WorksArgs { query, from, count, ui }: WorksArgs) -> Answer<Value> {
         let mut list = self.list.lock().map_err(|_| FAILED)?;
         if list.as_ref().is_none_or(|(last, _)| *last != query) {
-            let found = query.run(self.library);
+            let found = query.run(self.library());
             *list = Some((query, found));
         }
         let found = list.as_ref().map(|(_, works)| works.as_slice()).unwrap_or_default();
@@ -253,7 +307,7 @@ impl App {
     /// The number of works per century, for the shelves.
     fn centuries(&self, query: Query) -> Answer<Value> {
         let mut count: BTreeMap<i32, usize> = BTreeMap::new();
-        for work in query.run(self.library) {
+        for work in query.run(self.library()) {
             let century = if work.is_ours() { view::century(work) } else { Some(ELSEWHERE) };
             if let Some(century) = century {
                 *count.entry(century).or_default() += 1;
@@ -263,14 +317,14 @@ impl App {
     }
 
     fn edition(&self, work: &str, index: usize) -> Answer<(&'static Work, &'static Edition)> {
-        let work = self.library.work(work).map_err(|_| FAILED)?;
+        let work = self.library().work(work).map_err(|_| FAILED)?;
         Ok((work, work.sources.get(index).ok_or(FAILED)?))
     }
 
     fn bring(&self, key: &str, edition: &Edition, progress: Progress) -> Answer<()> {
         let stop = Arc::new(AtomicBool::new(false));
         self.downloads.lock().map_err(|_| FAILED)?.insert(key.to_owned(), stop.clone());
-        let result = net::download(self.library.home(), edition, &stop, progress);
+        let result = net::download(self.library().home(), edition, &stop, progress);
         self.downloads.lock().map_err(|_| FAILED)?.remove(key);
         result.map_err(Into::into)
     }
@@ -283,7 +337,7 @@ impl App {
         }
         let (_, chosen) = self.edition(id, edition)?;
         self.bring(&key, chosen, progress)?;
-        let blocks = self.library.read(chosen).map_err(|_| "unreadable")?;
+        let blocks = self.library().read(chosen).map_err(|_| "unreadable")?;
         let text = Arc::new(Text::new(key, blocks));
         *self.text.lock().map_err(|_| FAILED)? = Some(text.clone());
         Ok(text)
@@ -295,11 +349,11 @@ impl App {
 
     /// The editions on this device and the room they take.
     fn shelf(&self) -> Answer<Value> {
-        let folder = fs::read_dir(self.library.home().join("files")).into_iter().flatten().flatten();
+        let folder = fs::read_dir(self.library().home().join("files")).into_iter().flatten().flatten();
         let files: HashSet<String> = folder.filter_map(|f| f.file_name().into_string().ok()).collect();
         let mut bytes = 0;
         let mut editions = Vec::new();
-        for work in self.library.works().iter().chain(self.library.elsewhere()) {
+        for work in self.library().works().iter().chain(self.library().elsewhere()) {
             for (index, edition) in work.sources.iter().enumerate() {
                 if edition.checksum_sha256.as_ref().is_some_and(|sum| files.contains(sum)) {
                     bytes += edition.size_bytes.unwrap_or_default();
@@ -312,6 +366,11 @@ impl App {
 
     /// Converts an edition and returns a name for the file and its content.
     pub fn export(&self, args: Value, progress: Progress) -> Answer<(String, Vec<u8>)> {
+        // The reader's own things, to keep or to take to another device.
+        if args["backup"] == true {
+            let state = fs::read(&self.state).map_err(|_| FAILED)?;
+            return Ok(("isrepo-backup.json".into(), state));
+        }
         let ExportArgs { id, edition, options } = read(args)?;
         let format: Format = options.format.parse().map_err(|_| FAILED)?;
         let text = self.open_text(&id, edition, progress)?;
@@ -321,7 +380,7 @@ impl App {
             // Lets spreadsheet programs recognise UTF-8.
             data.extend("\u{feff}".as_bytes());
         }
-        let source = self.library.source(&chosen.source_id);
+        let source = self.library().source(&chosen.source_id);
         let options = ExportOptions { links: options.links, ids: options.ids, pages: options.pages };
         write_text(&mut data, format, work, chosen, source, &text.blocks, options).map_err(|_| FAILED)?;
         let language =

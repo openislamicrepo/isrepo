@@ -80,6 +80,12 @@ jobs:
           curl -fsS -X POST -H "X-Isrepo-Key: $key" -d '{"query":{"text":"buhari"},"from":0,"count":3,"ui":"tr"}' "$host/call/works" | grep oir-000023
           test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$host/call/boot")" = 403
           kill $app
+          # The shortcuts: made, found and removed again.
+          mkdir -p ~/Desktop
+          "$isr" app --shortcut | tee shortcuts
+          grep -q Added shortcuts
+          tr -d '\r' < shortcuts | sed 's/^Added //' | while read -r file; do test -e "$file"; done
+          "$isr" app --remove-shortcut | grep Removed
       - name: Build the Python wheel
         run: |
           cp README.md LICENSE python/
@@ -147,7 +153,7 @@ jobs:
           - { runner: ubuntu-24.04, name: linux-x64, bundles: "deb,rpm,appimage" }
           - { runner: ubuntu-24.04-arm, name: linux-arm64, bundles: "deb,rpm,appimage" }
           - { runner: windows-latest, name: windows-x64, bundles: nsis }
-          - { runner: macos-latest, name: macos, bundles: dmg, target: universal-apple-darwin }
+          - { runner: macos-15-intel, name: macos, bundles: dmg, target: universal-apple-darwin }
     runs-on: ${{ matrix.runner }}
     name: desktop ${{ matrix.name }}
     permissions:

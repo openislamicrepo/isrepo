@@ -34,6 +34,12 @@ const PATHS = {
   out: "M12 15V4M7.500 8 12 3.500 16.500 8M5 13v7h14v-7",
   before: "M6 15l6-6 6 6",
   after: "M6 9l6 6 6-6",
+  sun: "M12 7.500a4.500 4.500 0 1 0 0 9 4.500 4.500 0 0 0 0-9zM12 2.500v2M12 19.500v2M2.500 12h2M19.500 12h2M5.300 5.300l1.400 1.400M17.300 17.300l1.400 1.400M18.700 5.300l-1.400 1.400M6.700 17.300l-1.400 1.400",
+  globe: "M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM3.500 12h17M12 3.500c-5 5-5 12 0 17M12 3.500c5 5 5 12 0 17",
+  disk: "M4 6.500C4 3.200 20 3.200 20 6.500v11c0 3.300-16 3.300-16 0zM4 6.500c0 3.300 16 3.300 16 0M4 12c0 3.300 16 3.300 16 0",
+  link: "M4 5h16v11H4zM9 20h6M12 16v4M9.500 12.500l5-5M10.500 7.500h4v4",
+  keys: "M3 6.500h18v11H3zM6.500 10h.01M10 10h.01M13.500 10h.01M17 10h.01M8 14h8",
+  info: "M12 3.500a8.500 8.500 0 1 0 0 17 8.500 8.500 0 0 0 0-17zM12 11v5.500M12 7.700v.01",
   shelves: "M3 11h18M3 21h18M5.500 11V4M9 11V4M12.500 11V6M5.500 21v-7M9 21v-6M14 21v-7M18 21v-7",
 };
 
@@ -105,6 +111,23 @@ export const groupOf = (id) => Object.keys(GROUPS).find((g) => GROUPS[g].include
 export const RTL = new Set(["ar", "fa", "ur", "ps", "ug", "prs", "he", "nqo", "ku", "ks", "sd"]);
 /** Attributes for a text in a given language. */
 export const inLanguage = (code) => ({ lang: code, dir: RTL.has(code) ? "rtl" : "auto" });
+
+// The steps of the settings, and what a text looks like with them.
+export const SCALES = [0.9, 1, 1.1, 1.25];
+export const SIZES = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
+export const LINES = [0.85, 1, 1.15, 1.35];
+export const WIDTHS = [0.8, 1, 1.25, 1.6];
+export const FACES = { amiri: "Amiri, serif", vazirmatn: "Vazirmatn, sans-serif" };
+
+export function dressText(element, state) {
+  element.style.setProperty("--zoom", SIZES[state.size]);
+  element.style.setProperty("--lead", LINES[state.lines]);
+  element.style.setProperty("--measure", WIDTHS[state.width]);
+  element.style.setProperty("--face", FACES[state.face]);
+  element.dataset.paper = state.paper;
+  element.classList.toggle("justify", state.justify);
+  element.classList.toggle("no-pages", !state.pages);
+}
 
 let hide;
 export function toast(text) {

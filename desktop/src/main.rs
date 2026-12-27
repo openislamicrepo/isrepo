@@ -1,6 +1,7 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 //! The window of the isrepo app. Everything it can do is in `isrepo::app`.
 
+use isrepo::app::shortcut::{set_launcher, Launcher};
 use isrepo::app::{Answer, App};
 use serde_json::Value;
 use tauri::ipc::Channel;
@@ -45,7 +46,17 @@ async fn export(
     .await
 }
 
+/// What a shortcut starts. Installers put the app in the menu themselves; an AppImage does not.
+fn launcher() -> Option<Launcher> {
+    let image = std::env::var_os("APPIMAGE").map(std::path::PathBuf::from);
+    let in_menu = image.is_none();
+    Some(Launcher { program: image.or_else(|| std::env::current_exe().ok())?, args: Vec::new(), in_menu })
+}
+
 fn main() {
+    if let Some(launcher) = launcher() {
+        set_launcher(launcher);
+    }
     let app: &'static App = Box::leak(Box::new(App::of_this_computer().expect("the catalog can be opened")));
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())

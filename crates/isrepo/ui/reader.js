@@ -1,6 +1,6 @@
 // Reading a text. Only the passages around the reader's place are in the page: some texts
 // have a hundred thousand.
-import { h, button, call, t, icon, inLanguage, marked, megabytes, number, plain, report } from "./lib.js";
+import { h, button, call, t, icon, dressText, inLanguage, marked, SIZES, megabytes, number, plain, report } from "./lib.js";
 
 const CHUNK = 60;
 const KEPT = 8;
@@ -53,12 +53,11 @@ export function reader(section, { state, save, work, edition, start, query }) {
   dress();
 
   function dress() {
-    const sizes = [0.85, 1, 1.15, 1.3, 1.5, 1.75];
-    paper.style.setProperty("--zoom", sizes[state.size]);
+    dressText(section, state);
     look.replaceChildren(
       h("div", {}, h("span", {}, t.size),
         h("button.plain", { type: "button", "aria-label": "−", disabled: state.size === 0, onclick: () => zoom(-1) }, "−"),
-        h("button.plain", { type: "button", "aria-label": "+", disabled: state.size === sizes.length - 1, onclick: () => zoom(1) }, "+")));
+        h("button.plain", { type: "button", "aria-label": "+", disabled: state.size === SIZES.length - 1, onclick: () => zoom(1) }, "+")));
   }
 
   async function zoom(by) {

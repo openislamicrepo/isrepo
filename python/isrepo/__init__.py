@@ -67,13 +67,20 @@ def update() -> tuple[bool, str]:
     return _isrepo.update()
 
 
+def _python() -> str:
+    """The interpreter for a shortcut: on Windows the one that opens no console."""
+    program = Path(sys.executable or "")
+    quiet = program.with_name("pythonw.exe") if program.name else program
+    return str(quiet if sys.platform == "win32" and quiet.is_file() else program)
+
+
 def main() -> None:
     # Python would only take note of Ctrl+C while the program runs.
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    sys.exit(_isrepo.main(["isr", *sys.argv[1:]]))
+    sys.exit(_isrepo.main(["isr", *sys.argv[1:]], _python()))
 
 
 def app() -> None:
     """Open the desktop app and return when its window is closed."""
     signal.signal(signal.SIGINT, signal.SIG_DFL)
-    sys.exit(_isrepo.main(["isr", "app"]))
+    sys.exit(_isrepo.main(["isr", "app"], _python()))

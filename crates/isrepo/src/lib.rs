@@ -94,6 +94,15 @@ enum Command {
         /// Port on this computer [default: any free one]
         #[arg(long, default_value_t = 0, hide_default_value = true)]
         port: u16,
+        /// Add shortcuts to the desktop and to the menu of programs, without opening the app
+        #[arg(long, conflicts_with_all = ["tab", "no_open", "remove_shortcut"])]
+        shortcut: bool,
+        /// Remove these shortcuts
+        #[arg(long, conflicts_with_all = ["tab", "no_open"])]
+        remove_shortcut: bool,
+        /// Started by a shortcut: no terminal is needed
+        #[arg(long, hide = true)]
+        from_shortcut: bool,
     },
 }
 
@@ -200,8 +209,55 @@ pub fn run(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> u8 {
     }
 }
 
+/// Adds the shortcuts of the app, or removes them, and says where they are.
+fn shortcuts(add: bool, json: bool) -> Result<()> {
+    use app::shortcut::{self, Place};
+    let mut files = Vec::new();
+    for place in Place::ALL {
+        if add && shortcut::file(place).is_some() {
+            files.push(shortcut::add(place, &default_home())?);
+        } else if !add {
+            files.extend(shortcut::remove(place)?);
+        }
+    }
+    let mut out = io::stdout().lock();
+    if json {
+        return print_json(&mut out, &json!({ "shortcuts": files }));
+    }
+    let word = if add { "Added" } else { "Removed" };
+    for file in &files {
+        writeln!(out, "{word} {}", file.display())?;
+    }
+    if files.is_empty() {
+        writeln!(out, "{}", if add { "There is no place for a shortcut" } else { "There was no shortcut" })?;
+    }
+    Ok(())
+}
+
+/// Closes the console that Windows opens for a program started by a shortcut.
+#[cfg(windows)]
+fn leave_terminal() {
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn FreeConsole() -> i32;
+    }
+    // SAFETY: takes nothing and only lets go of the console of this program.
+    unsafe { FreeConsole() };
+}
+
+#[cfg(not(windows))]
+fn leave_terminal() {}
+
 fn execute(cli: Cli) -> Result<()> {
-    if let Command::App { tab, no_open, port } = cli.command {
+    if let Command::App { shortcut, remove_shortcut, .. } = cli.command {
+        if shortcut || remove_shortcut {
+            return shortcuts(shortcut, cli.json);
+        }
+    }
+    if let Command::App { tab, no_open, port, from_shortcut, .. } = cli.command {
+        if from_shortcut {
+            leave_terminal();
+        }
         let window = match (tab, no_open) {
             (_, true) => app::Window::None,
             (true, _) => app::Window::Tab,
