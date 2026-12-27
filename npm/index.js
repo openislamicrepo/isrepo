@@ -21,7 +21,7 @@ function run(args) {
 
 const json = (args) => JSON.parse(run(["--json", ...args]));
 const option = (name, value) => (value === undefined || value === null ? [] : [`--${name}=${value}`]);
-const filter = (o) => [...option("category", o.category), ...option("language", o.language), ...option("author", o.author)];
+const filter = (o) => [...option("category", o.category), ...option("language", o.language), ...option("author", o.author), ...option("source", o.source)];
 
 function search(query = "", options = {}) {
   if (!String(query).trim()) return json(["list", ...filter(options)]);
@@ -37,12 +37,12 @@ function sources() {
 }
 
 function get(key, options = {}) {
-  const args = [...option("edition", options.edition), ...option("output", options.output)];
+  const args = [...option("edition", options.edition), ...option("language", options.language), ...option("output", options.output)];
   return json(["get", ...args, ...(options.force ? ["--force"] : []), "--", String(key)]).path;
 }
 
 function exportText(key, format, options = {}) {
-  const args = [`--format=${format}`, "--output=-", ...option("edition", options.edition)];
+  const args = [`--format=${format}`, "--output=-", ...option("edition", options.edition), ...option("language", options.language)];
   if (options.links === false) args.push("--no-links");
   if (options.ids === false) args.push("--no-ids");
   if (options.pages) args.push("--pages");

@@ -19,9 +19,14 @@ def search(
     category: str | None = None,
     language: str | None = None,
     author: str | None = None,
+    source: str | None = None,
 ) -> list[dict[str, Any]]:
-    """Works matching every word of the query, best first. An empty query lists all works."""
-    return json.loads(_isrepo.search(query, category, language, author))
+    """Works matching every word of the query, best first. An empty query lists all works.
+
+    Works in Open Islamic Repo come before those of other repositories. `source` limits the
+    search to one archive, or to "oir".
+    """
+    return json.loads(_isrepo.search(query, category, language, author, source))
 
 
 def work(key: str | int) -> dict[str, Any]:
@@ -34,9 +39,12 @@ def sources() -> list[dict[str, Any]]:
     return json.loads(_isrepo.sources())
 
 
-def fetch(key: str | int, *, edition: int | None = None) -> Path:
-    """Download a text, check its SHA-256 and return the path of the local copy."""
-    return Path(_isrepo.fetch(str(key), edition))
+def fetch(key: str | int, *, edition: int | None = None, language: str | None = None) -> Path:
+    """Download a text, check its SHA-256 and return the path of the local copy.
+
+    With `language`, the first edition in it, from another repository if ours has none.
+    """
+    return Path(_isrepo.fetch(str(key), edition, language))
 
 
 def export(
@@ -44,12 +52,13 @@ def export(
     format: str,
     *,
     edition: int | None = None,
+    language: str | None = None,
     links: bool = True,
     ids: bool = True,
     pages: bool = False,
 ) -> str:
     """Convert a text to "txt", "md", "json" or "csv" and return the result."""
-    return _isrepo.convert(str(key), format, edition, links, ids, pages)
+    return _isrepo.convert(str(key), format, edition, language, links, ids, pages)
 
 
 def update() -> tuple[bool, str]:

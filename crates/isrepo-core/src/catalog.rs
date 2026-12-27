@@ -56,6 +56,9 @@ pub struct Edition {
     pub path: Option<String>,
     #[serde(default)]
     pub external_url: Option<String>,
+    /// File names of an edition in several files. `external_url` is then their folder.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub parts: Vec<String>,
     #[serde(default)]
     pub size_bytes: Option<u64>,
     #[serde(default)]
@@ -84,6 +87,11 @@ impl Work {
 
     pub fn author(&self) -> &str {
         name(&self.author)
+    }
+
+    /// Whether the work is in Open Islamic Repo itself, not in another repository.
+    pub fn is_ours(&self) -> bool {
+        self.id.starts_with("oir-")
     }
 
     /// Title in the original language, if it is recorded.

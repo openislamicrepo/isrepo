@@ -65,6 +65,8 @@ jobs:
           "$isr" --version
           "$isr" search buhari | grep oir-000023
           "$isr" export 90 -f txt -o - | grep "CC-BY-NC-SA-4.0"
+          "$isr" export 23 -l tr -f txt -o - | grep "hadith-api:bukhari"
+          "$isr" export tafsir-api:qushayri -f txt -o - | grep "tafsir-api:qushayri"
       - name: Build the Python wheel
         run: |
           cp README.md LICENSE python/

@@ -5,20 +5,35 @@ use std::path::{Path, PathBuf};
 use flate2::read::GzDecoder;
 use sha2::{Digest, Sha256};
 
+use crate::readers::READABLE;
 use crate::search::search;
-use crate::{Edition, Error, Filter, Result, Source, Work};
+use crate::{parse_files, Block, Edition, Error, Filter, Result, Source, Work};
 
 /// Version of the catalog built into this release.
-const BUILT_IN: &str = "0.0.1";
+const BUILT_IN: &str = "0.0.2";
 const RAW: &str = "https://raw.githubusercontent.com/openislamicrepo/openislamicrepo/main";
 #[cfg(feature = "net")]
 const RELEASES: &str = "https://github.com/openislamicrepo/openislamicrepo/releases/download";
+
+/// Stands between the files of an edition when they are kept as one. Their checksum is taken
+/// over the whole, so it covers the order too.
+const SEPARATOR: &[u8] = b"\n\x1e\n";
+/// Files downloaded at the same time.
+const AT_ONCE: usize = 8;
+
+/// Works held by other repositories.
+#[derive(serde::Deserialize)]
+struct Elsewhere {
+    sources: Vec<Source>,
+    works: Vec<Work>,
+}
 
 /// The catalog and the texts downloaded so far.
 pub struct Library {
     home: PathBuf,
     version: String,
     works: Vec<Work>,
+    elsewhere: Vec<Work>,
     sources: Vec<Source>,
 }
 
@@ -48,17 +63,20 @@ impl Library {
                 }
             }
         }
-        let mut index = Vec::new();
-        GzDecoder::new(&include_bytes!("../data/index.json.gz")[..]).read_to_end(&mut index)?;
+        let index = unpack(include_bytes!("../data/index.json.gz"))?;
         Library::from_json(home, BUILT_IN, &index, include_bytes!("../data/sources.json"))
     }
 
     fn from_json(home: PathBuf, version: &str, index: &[u8], sources: &[u8]) -> Result<Library> {
+        let other: Elsewhere = serde_json::from_slice(&unpack(include_bytes!("../data/elsewhere.json.gz"))?)?;
+        let mut sources: Vec<Source> = serde_json::from_slice(sources)?;
+        sources.extend(other.sources);
         Ok(Library {
             home,
             version: version.to_owned(),
             works: serde_json::from_slice(index)?,
-            sources: serde_json::from_slice(sources)?,
+            elsewhere: other.works,
+            sources,
         })
     }
 
@@ -71,8 +89,18 @@ impl Library {
         &self.version
     }
 
+    /// The works in Open Islamic Repo.
     pub fn works(&self) -> &[Work] {
         &self.works
+    }
+
+    /// The works held by other repositories. Their IDs name the repository: `hadith-api:bukhari`.
+    pub fn elsewhere(&self) -> &[Work] {
+        &self.elsewhere
+    }
+
+    fn all(&self) -> impl Iterator<Item = &Work> {
+        self.works.iter().chain(&self.elsewhere)
     }
 
     pub fn sources(&self) -> &[Source] {
@@ -84,20 +112,22 @@ impl Library {
     }
 
     /// Works whose title, author or alias match every word of the query, best first.
-    /// An empty query returns every work the filter accepts.
+    /// An empty query returns every work the filter accepts. Works in Open Islamic Repo come
+    /// before those of other repositories.
     pub fn search(&self, query: &str, filter: &Filter) -> Vec<&Work> {
-        search(&self.works, query, filter)
+        let mut hits = search(&self.works, query, filter);
+        hits.extend(search(&self.elsewhere, query, filter));
+        hits
     }
 
-    /// Finds a work by ID (`oir-000023` or just `23`), slug or upstream ID.
+    /// Finds a work by ID (`oir-000023` or just `23`, `hadith-api:bukhari`), slug or upstream ID.
     pub fn work(&self, key: &str) -> Result<&Work> {
         let key = key.trim();
         let id = match key.parse::<u32>() {
             Ok(number) => format!("oir-{number:06}"),
             Err(_) => key.to_lowercase(),
         };
-        self.works
-            .iter()
+        self.all()
             .find(|w| {
                 w.id == id || w.slug == id || w.sources.iter().any(|s| s.upstream_id.as_deref() == Some(key))
             })
@@ -119,17 +149,54 @@ impl Library {
         }
     }
 
+    /// The edition an upstream ID stands for, such as `tur-bukhari`.
+    pub fn named_edition<'a>(&self, work: &'a Work, key: &str) -> Option<&'a Edition> {
+        work.sources.iter().find(|s| s.upstream_id.as_deref() == Some(key.trim()))
+    }
+
+    /// The first edition in a language: of the work itself, or else of the same work in another
+    /// repository. The work that holds the edition is returned with it.
+    pub fn edition_in<'a>(&'a self, work: &'a Work, language: &str) -> Result<(&'a Work, &'a Edition)> {
+        let mut works = vec![work];
+        works.extend(self.copies(work));
+        let found =
+            works.iter().find_map(|w| w.sources.iter().find(|s| s.language == language).map(|s| (*w, s)));
+        found.ok_or_else(|| {
+            let mut known: Vec<&str> = works.iter().flat_map(|w| &w.languages).map(String::as_str).collect();
+            known.sort_unstable();
+            known.dedup();
+            Error::NotFound(format!(
+                "{} is not there in \"{language}\"; there is: {}",
+                work.id,
+                known.join(", ")
+            ))
+        })
+    }
+
+    /// The same work in other repositories, or in Open Islamic Repo.
+    pub fn copies<'a>(&'a self, work: &Work) -> Vec<&'a Work> {
+        let targets = |w: &Work| -> Vec<String> {
+            w.relations.iter().filter(|r| r.kind == "same_as").map(|r| r.target.clone()).collect()
+        };
+        let ours = if work.is_ours() { vec![work.id.clone()] } else { targets(work) };
+        self.all()
+            .filter(|w| w.id != work.id)
+            .filter(|w| ours.contains(&w.id) || targets(w).iter().any(|t| ours.contains(t)))
+            .collect()
+    }
+
     /// Works that point to this one, with the kind of relation.
     pub fn related_to<'a>(&'a self, work: &Work) -> Vec<(&'a str, &'a Work)> {
         self.works
             .iter()
             .flat_map(|w| w.relations.iter().map(move |r| (r, w)))
-            .filter(|(r, _)| r.target == work.id)
+            .filter(|(r, _)| r.target == work.id && r.kind != "same_as")
             .map(|(r, w)| (r.kind.as_str(), w))
             .collect()
     }
 
     /// Returns the file of an edition, downloading it on first use. Its checksum is always verified.
+    /// An edition in several files is kept as one; [`Library::files`] gives them apart.
     pub fn fetch(&self, edition: &Edition) -> Result<PathBuf> {
         let Some(sum) = &edition.checksum_sha256 else {
             return Err(Error::Invalid(
@@ -141,6 +208,15 @@ impl Library {
         }
         let file = self.home.join("files").join(sum);
         if fs::read(&file).is_ok_and(|data| sha256(&data) == *sum) {
+            return Ok(file);
+        }
+        if !edition.parts.is_empty() {
+            let data = download_parts(edition)?;
+            if sha256(&data) != *sum {
+                let id = edition.upstream_id.as_deref().unwrap_or("the edition");
+                return Err(Error::Checksum(format!("{id} does not match its published checksum")));
+            }
+            write_atomic(&file, &data)?;
             return Ok(file);
         }
         let hosted = edition.path.as_ref().map(|path| format!("{RAW}/{path}"));
@@ -156,6 +232,36 @@ impl Library {
             }
         }
         Err(failure)
+    }
+
+    /// The files of an edition with their names, downloaded on first use.
+    pub fn files(&self, edition: &Edition) -> Result<Vec<(String, Vec<u8>)>> {
+        let data = fs::read(self.fetch(edition)?)?;
+        if edition.parts.is_empty() {
+            let place = edition.path.as_ref().or(edition.external_url.as_ref());
+            let name = place.and_then(|p| p.rsplit('/').next()).unwrap_or("text");
+            return Ok(vec![(name.to_owned(), data)]);
+        }
+        Ok(edition.parts.iter().cloned().zip(split(&data).into_iter().map(<[u8]>::to_vec)).collect())
+    }
+
+    /// The text of an edition as passages, ready for [`export`](crate::export()).
+    pub fn read(&self, edition: &Edition) -> Result<Vec<Block>> {
+        if !READABLE.contains(&edition.format.as_str()) {
+            return Err(Error::Invalid(format!(
+                "{} files cannot be converted; use get for the original files",
+                edition.format
+            )));
+        }
+        let data = fs::read(self.fetch(edition)?)?;
+        let blocks = match edition.parts.is_empty() {
+            true => parse_files(&edition.format, [&data[..]])?,
+            false => parse_files(&edition.format, split(&data))?,
+        };
+        match blocks.is_empty() {
+            true => Err(Error::Invalid("there is no running text in this edition".into())),
+            false => Ok(blocks),
+        }
     }
 
     /// Downloads the latest catalog. Returns `true` if it is newer than the one in use.
@@ -195,6 +301,36 @@ use crate::net::download;
 #[cfg(not(feature = "net"))]
 fn download(url: &str) -> Result<Vec<u8>> {
     Err(Error::Network(format!("built without network support, cannot download {url}")))
+}
+
+fn download_parts(edition: &Edition) -> Result<Vec<u8>> {
+    let folder = edition.external_url.as_deref().unwrap_or_default();
+    let mut parts = Vec::with_capacity(edition.parts.len());
+    for names in edition.parts.chunks(AT_ONCE) {
+        let some: Result<Vec<_>> = std::thread::scope(|scope| {
+            let jobs: Vec<_> =
+                names.iter().map(|name| scope.spawn(move || download(&format!("{folder}{name}")))).collect();
+            jobs.into_iter().map(|job| job.join().expect("download does not panic")).collect()
+        });
+        parts.extend(some?);
+    }
+    Ok(parts.join(SEPARATOR))
+}
+
+fn unpack(data: &[u8]) -> Result<Vec<u8>> {
+    let mut out = Vec::new();
+    GzDecoder::new(data).read_to_end(&mut out)?;
+    Ok(out)
+}
+
+fn split(mut data: &[u8]) -> Vec<&[u8]> {
+    let mut parts = Vec::new();
+    while let Some(at) = data.windows(SEPARATOR.len()).position(|w| w == SEPARATOR) {
+        parts.push(&data[..at]);
+        data = &data[at + SEPARATOR.len()..];
+    }
+    parts.push(data);
+    parts
 }
 
 fn sha256(data: &[u8]) -> String {

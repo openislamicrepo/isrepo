@@ -1,7 +1,8 @@
 //! Core of [Open Islamic Repo](https://openislamicrepo.com): a catalog of Islamic scholarly
 //! works, script-aware search, verified downloads and export to common formats.
 //!
-//! A copy of the catalog is built in, so search works offline.
+//! A copy of the catalog is built in, so search works offline. Works held by other open
+//! repositories, such as Hadith API and Quran JSON, are listed after it.
 //!
 //! ```
 //! use isrepo_core::{Filter, Library};
@@ -20,13 +21,16 @@ mod export;
 mod library;
 #[cfg(feature = "net")]
 mod net;
+mod readers;
 mod search;
+mod tei;
 mod text;
 
 pub use catalog::{Edition, Relation, Source, Work};
 pub use error::Error;
 pub use export::{export, ExportOptions, Format};
 pub use library::{default_home, Library};
+pub use readers::parse_files;
 pub use search::{fold, Filter};
 pub use text::{parse, Block, Kind, Part};
 

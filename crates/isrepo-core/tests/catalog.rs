@@ -1,4 +1,4 @@
-use isrepo_core::{export, parse, ExportOptions, Filter, Format, Library};
+use isrepo_core::{export, parse, parse_files, ExportOptions, Filter, Format, Library};
 
 fn library() -> Library {
     Library::open(std::env::temp_dir().join("isrepo-test-home")).unwrap()
@@ -25,14 +25,15 @@ fn filters_and_looks_up() {
     let library = library();
     let tafsir = Filter { category: Some("tafsir".into()), ..Filter::default() };
     assert!(library.search("", &tafsir).iter().all(|w| w.category == "tafsir"));
-    assert_eq!(library.search("", &Filter::default()).len(), library.works().len());
+    let everything = library.works().len() + library.elsewhere().len();
+    assert_eq!(library.search("", &Filter::default()).len(), everything);
     let persian = Filter { language: Some("fa".into()), ..Filter::default() };
-    assert_eq!(library.search("", &persian).len(), 5);
+    assert!(library.search("", &persian).iter().all(|w| w.languages.contains(&"fa".to_owned())));
     let by = Filter { author: Some("ibn hacer".into()), ..Filter::default() };
-    assert_eq!(library.search("", &by).len(), 8);
+    assert!(library.search("", &by).len() >= 8);
     let work = library.work("23").unwrap();
     assert_eq!(library.work("0256-bukhari-sahih-al-bukhari").unwrap().id, work.id);
-    assert_eq!(library.related_to(work)[0].0, "commentary_on");
+    assert!(library.related_to(work).iter().any(|(kind, _)| *kind == "commentary_on"));
     assert!(library.work("999999").is_err());
     assert!(library.edition(work, Some(0)).is_err());
 }
@@ -57,4 +58,84 @@ fn export_keeps_credit_and_hides_links_and_ids() {
         assert!(!bare.contains("://") && !bare.contains("oir-") && !bare.contains("0256"), "{bare}");
         assert!(bare.contains("OpenITI") && bare.contains("CC-BY-NC-SA-4.0"), "{bare}");
     }
+}
+
+#[test]
+fn puts_our_works_first_and_finds_copies_elsewhere() {
+    let library = library();
+    let hits = library.search("bukhari", &Filter::default());
+    let first_other = hits.iter().position(|w| !w.is_ours()).unwrap();
+    assert!(first_other > 0 && hits[first_other..].iter().all(|w| !w.is_ours()));
+    let only =
+        |source: &str| library.search("", &Filter { source: Some(source.into()), ..Filter::default() });
+    assert_eq!(only("oir").len(), library.works().len());
+    assert!(only("hadith-api").iter().all(|w| w.id.starts_with("hadith-api:")));
+
+    let bukhari = library.work("23").unwrap();
+    let copies: Vec<_> = library.copies(bukhari).iter().map(|w| w.id.as_str()).collect();
+    assert_eq!(copies, ["hadith-api:bukhari", "open-hadith-data:bukhari"]);
+    let back = library.copies(library.work("hadith-api:bukhari").unwrap());
+    assert_eq!(back[0].id, bukhari.id);
+
+    let (work, edition) = library.edition_in(bukhari, "ar").unwrap();
+    assert!(work.is_ours() && edition.source_id == "openiti");
+    let (work, edition) = library.edition_in(bukhari, "tr").unwrap();
+    assert_eq!((work.id.as_str(), edition.language.as_str()), ("hadith-api:bukhari", "tr"));
+    assert!(library.edition_in(bukhari, "xx").is_err());
+
+    let by_name = library.work("tur-bukhari").unwrap();
+    assert_eq!(library.named_edition(by_name, "tur-bukhari").unwrap().language, "tr");
+}
+
+#[test]
+fn every_work_elsewhere_is_pinned_and_known() {
+    let library = library();
+    for work in library.elsewhere() {
+        for relation in &work.relations {
+            library.work(&relation.target).unwrap();
+        }
+        for edition in &work.sources {
+            assert!(library.source(&edition.source_id).is_some(), "{}", work.id);
+            assert_eq!(edition.checksum_sha256.as_ref().map(String::len), Some(64), "{}", work.id);
+            let url = edition.external_url.as_deref().unwrap();
+            let commit = url.split('/').nth(5).unwrap();
+            assert!(commit.len() == 40 && commit.bytes().all(|b| b.is_ascii_hexdigit()), "{url}");
+        }
+    }
+}
+
+#[test]
+fn reads_the_files_of_other_repositories() {
+    let texts = |format: &str, file: &str| -> Vec<(String, String)> {
+        let blocks = parse_files(format, [file.as_bytes()]).unwrap();
+        blocks.into_iter().map(|b| (b.label.unwrap_or_default(), b.text)).collect()
+    };
+    let pair = |a: &str, b: &str| (a.to_owned(), b.to_owned());
+    assert_eq!(
+        texts(
+            "quran-json",
+            r#"{"112":[{"chapter":112,"verse":1,"text":"a "}],"1":[{"chapter":1,"verse":1,"text":"b"}]}"#
+        ),
+        [
+            pair("", "1. الفاتحة (Al-Faatiha)"),
+            pair("1:1", "b"),
+            pair("", "112. الإخلاص (Al-Ikhlaas)"),
+            pair("112:1", "a")
+        ]
+    );
+    let hadith = r#"{"metadata":{"sections":{"1":"Faith"}},"hadiths":[
+        {"hadithnumber":7,"text":"one<br>two","grades":[{"name":"A","grade":"Sahih"}],"reference":{"book":1,"hadith":7}},
+        {"hadithnumber":8.2,"text":"","grades":[],"reference":{"book":1,"hadith":8}}]}"#;
+    assert_eq!(
+        texts("hadith-json", hadith),
+        [pair("", "1. Faith"), pair("7", "one two"), pair("", "A: Sahih")]
+    );
+    let csv = "\u{feff}\"1\",\"\u{200f} a \u{200f}b\",\"note\"\n\"2\",\"c\"\n";
+    assert_eq!(texts("hadith-csv", csv), [pair("1", "a b"), pair("", "note"), pair("2", "c")]);
+    let tafsir = r#"[{"surah":108,"ayah":1,"text":"x\n\ny"},{"surah":108,"ayah":2,"text":"x\n\ny"},{"surah":108,"ayah":3,"text":"z"}]"#;
+    assert_eq!(
+        texts("tafsir-json", tafsir),
+        [pair("", "108. الكوثر (Al-Kawthar)"), pair("108:1-2", "x"), pair("", "y"), pair("108:3", "z")]
+    );
+    assert!(parse_files("PDF", [&b""[..]]).is_err());
 }

@@ -1,4 +1,3 @@
-use std::borrow::Cow;
 use std::io::Write;
 use std::str::FromStr;
 
@@ -91,8 +90,14 @@ impl Credit<'_> {
         }
     }
 
+    /// Who translated or published an edition of another repository. Some licences ask for it.
+    fn note(&self) -> Option<&str> {
+        let elsewhere = self.edition.path.is_none();
+        self.edition.extra.get("edition_note").and_then(Value::as_str).filter(|_| elsewhere)
+    }
+
     fn license_url(&self) -> Option<String> {
-        let id = self.edition.license.strip_prefix("CC-")?.to_lowercase();
+        let id = self.edition.license.strip_prefix("CC-")?.split(',').next()?.to_lowercase();
         let (terms, version) = id.rsplit_once('-')?;
         Some(format!("https://creativecommons.org/licenses/{terms}/{version}/"))
     }
@@ -107,6 +112,7 @@ impl Credit<'_> {
             source.push(')');
         }
         let mut lines = vec![source];
+        lines.extend(self.note().map(|note| format!("Edition: {note}")));
         if let Some(url) = self.edition.upstream_url.as_ref().filter(|_| self.options.links) {
             lines.push(url.clone());
         }
@@ -122,14 +128,18 @@ impl Credit<'_> {
 
 const CHANGES: &str = "Converted by isrepo: markup removed, wording unchanged.";
 
-fn heading(work: &Work) -> (&str, Cow<'_, str>) {
-    let title = work.original_title().unwrap_or(work.title());
-    let author = work.author.get(&work.original_language).or_else(|| work.author.get("ar"));
-    let author = author.map_or(work.author(), String::as_str);
-    match (work.author_death_hijri, work.author_death_ce) {
-        (Some(ah), Some(ce)) => (title, format!("{author} ({ah}/{ce})").into()),
-        _ => (title, author.into()),
-    }
+/// Title and author, in the language of the edition if they are known in it.
+fn heading(work: &Work, edition: &Edition) -> (String, Option<String>) {
+    let own = |names: &std::collections::BTreeMap<String, String>| {
+        let languages = [&edition.language, &work.original_language, "ar", "canonical"];
+        languages.iter().find_map(|l| names.get(*l)).filter(|n| !n.is_empty()).cloned()
+    };
+    let title = own(&work.title).unwrap_or_else(|| work.title().to_owned());
+    let author = own(&work.author).map(|author| match (work.author_death_hijri, work.author_death_ce) {
+        (Some(ah), Some(ce)) => format!("{author} ({ah}/{ce})"),
+        _ => author,
+    });
+    (title, author)
 }
 
 /// The page mark to print before a block, when the page has changed.
@@ -146,8 +156,12 @@ fn page_mark(block: &Block, last: &mut (Option<u32>, Option<u32>)) -> Option<Str
 }
 
 fn txt(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -> Result<()> {
-    let (title, author) = heading(work);
-    writeln!(out, "{title}\n{author}\n")?;
+    let (title, author) = heading(work, credit.edition);
+    writeln!(out, "{title}")?;
+    if let Some(author) = author {
+        writeln!(out, "{author}")?;
+    }
+    writeln!(out)?;
     let mut last = (None, None);
     for block in blocks {
         if let Some(mark) = page_mark(block, &mut last).filter(|_| credit.options.pages) {
@@ -156,21 +170,26 @@ fn txt(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) 
         if block.kind == Kind::Heading {
             writeln!(out)?;
         }
-        writeln!(out, "{}\n", block.text)?;
+        let label = block.label.as_ref().map(|l| format!("[{l}] ")).unwrap_or_default();
+        writeln!(out, "{label}{}\n", block.text)?;
     }
     writeln!(out, "----\n{}", credit.lines(work).join("\n"))?;
     Ok(())
 }
 
 fn md(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -> Result<()> {
-    let (title, author) = heading(work);
-    writeln!(out, "# {}\n\n{}\n", escape(title), escape(&author))?;
+    let (title, author) = heading(work, credit.edition);
+    writeln!(out, "# {}\n", escape(&title))?;
+    if let Some(author) = author {
+        writeln!(out, "{}\n", escape(&author))?;
+    }
     let mut last = (None, None);
     for block in blocks {
         if let Some(mark) = page_mark(block, &mut last).filter(|_| credit.options.pages) {
             writeln!(out, "\\{}\n", mark.replace(']', "\\]"))?;
         }
-        let text = escape(&block.text);
+        let label = block.label.as_ref().map(|l| format!("\\[{l}\\] ")).unwrap_or_default();
+        let text = label + &escape(&block.text);
         match block.kind {
             Kind::Heading => writeln!(out, "{} {text}\n", "#".repeat(usize::from(block.level).min(5) + 1))?,
             Kind::Entry => writeln!(out, "**◆** {text}\n")?,
@@ -225,6 +244,9 @@ fn json(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block])
     about.insert("language".into(), json!(credit.edition.language));
     let mut edition = Map::new();
     edition.insert("source".into(), json!(credit.archive()));
+    if let Some(note) = credit.note() {
+        edition.insert("note".into(), json!(note));
+    }
     edition.insert("license".into(), json!(credit.edition.license));
     if options.ids {
         edition.insert("upstream_id".into(), json!(credit.edition.upstream_id));
@@ -247,7 +269,7 @@ fn json(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block])
 
 fn csv(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -> Result<()> {
     let mut table = csv::Writer::from_writer(out);
-    table.write_record(["n", "type", "level", "part", "volume", "page", "text"])?;
+    table.write_record(["n", "type", "level", "part", "volume", "page", "label", "text"])?;
     let number = |n: Option<u32>| n.map(|n| n.to_string()).unwrap_or_default();
     for (n, block) in blocks.iter().enumerate() {
         let kind = match block.kind {
@@ -268,11 +290,12 @@ fn csv(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) 
             part,
             &number(block.volume),
             &number(block.page),
+            block.label.as_deref().unwrap_or_default(),
             &block.text.replace(HEMISTICH_GAP, " / "),
         ])?;
     }
     let credit = credit.lines(work).join(" ");
-    table.write_record(["", "credit", "", "", "", "", &credit])?;
+    table.write_record(["", "credit", "", "", "", "", "", &credit])?;
     table.flush()?;
     Ok(())
 }

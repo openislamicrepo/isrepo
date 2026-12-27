@@ -1,6 +1,6 @@
 # isrepo
 
-Search, download and convert Islamic scholarly works from the [Open Islamic Repo](https://github.com/openislamicrepo/openislamicrepo): hadith, tafsir, fiqh, history, literature and more. The catalog is built in, so search works offline.
+Search, download and convert Islamic scholarly works from the [Open Islamic Repo](https://github.com/openislamicrepo/openislamicrepo): 7,587 hadith, tafsir, fiqh, history and literature works in 12,090 editions. What it does not have, such as translations, is found in seven other open repositories. The catalog is built in, so search works offline.
 
 ## Install
 
@@ -48,12 +48,45 @@ isr export 23 -f txt --pages --no-links --no-ids
 | `--no-links` | Leaves out web addresses |
 | `--no-ids` | Leaves out work and edition IDs |
 | `--pages` | Marks printed volume and page in txt and md, such as `[1/23]`. json and csv always carry them. |
+| `-l tr` | Uses the first edition in that language |
 | `-e N` | Uses edition N from `isr show` |
 | `-o -` | Writes to standard output |
 
 Other commands: `isr list`, `isr sources`, `isr update` for the latest catalog. Add `--json` to any command for machine-readable output, and `--help` for its options.
 
-Conversion removes the markup of the source files and leaves the wording as it is. Page numbers are given only where the source file has them.
+Conversion removes the markup of the source files and leaves the wording as it is. The Perseus dictionaries write Arabic in Latin letters; it is turned back into Arabic script. Page numbers are given only where the source file has them.
+
+## Other repositories
+
+Open Islamic Repo always comes first. After it, `isr` knows 101 works in 349 editions from:
+
+| ID | Repository | What is in it |
+| :--- | :--- | :--- |
+| `quran-json` | [Quran JSON](https://github.com/risan/quran-json) | The Quran in 15 scripts and readings, 130 translations |
+| `hadith-api` | [Hadith API](https://github.com/fawazahmed0/hadith-api) | Ten hadith collections in up to nine languages |
+| `open-hadith-data` | [Open Hadith Data](https://github.com/mhashim6/Open-Hadith-Data) | The nine books, with vowel signs, seven of them with a commentary |
+| `tafsir-api` | [Tafsir API](https://github.com/spa5k/tafsir_api) | 69 tafsirs and related works in 33 languages |
+| `corpus-coranicum` | [Corpus Coranicum](https://github.com/telota/corpus-coranicum-tei) | The Cairo edition, commentary, variants, concordance |
+| `openarabicpe` | [Open Arabic Periodical Editions](https://github.com/OpenArabicPE) | Five Arabic journals, 1892 to 1931 |
+| `perseus` | [Perseus](https://github.com/cltk/arabic_text_perseus) | The Arabic-English dictionaries of Lane and Salmoné |
+
+Ask for a language, and the edition is taken from there if Open Islamic Repo has none:
+
+```text
+isr export 23 -l tr -f md
+```
+
+Their works have IDs of their own. An edition can also be named by its upstream ID:
+
+```text
+isr search bukhari --source hadith-api
+isr show quran-json:translations
+isr export tafsir-api:ibn-kathir -l en -f txt
+isr export turkish_shahin -f json
+```
+
+Each file is fetched from its own repository, at a fixed commit, and checked against a SHA-256 like the rest. `isr show` tells where a text has gaps. An edition in several files, such as a tafsir with a file per surah, is saved by `isr get` as a folder and by `isr export` as one text.
+
 
 ## Python
 
@@ -64,6 +97,7 @@ for work in isrepo.search("buhari"):
     print(work["id"], work["title"]["tr"])
 
 text = isrepo.export(23, "txt", links=False)
+turkish = isrepo.export(23, "txt", language="tr")
 path = isrepo.fetch(23)
 ```
 
@@ -95,4 +129,4 @@ Downloaded texts and catalogs are kept in the `isrepo` folder of your user data 
 
 The program is under the [MIT licence](LICENSE). The built-in catalog is from Open Islamic Repo, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
-**The texts have their own licences.** Those from OpenITI are [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): no commercial use, credit required, and adaptations under the same licence. Every export ends with its source and licence for this reason, also with `--no-links` and `--no-ids`.
+**The texts have their own licences.** Those of other repositories are given as each repository states them; whether that covers a modern translation or tafsir is not checked here. Those from OpenITI are [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): no commercial use, credit required, and adaptations under the same licence. Every export ends with its source and licence for this reason, also with `--no-links` and `--no-ids`.

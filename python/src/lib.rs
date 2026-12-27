@@ -1,7 +1,8 @@
-use std::fs;
 use std::path::PathBuf;
 
-use isrepo_core::{default_home, export, parse, Error, ExportOptions, Filter, Format, Library};
+use isrepo_core::{
+    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Work,
+};
 use pyo3::exceptions::{PyConnectionError, PyLookupError, PyOSError, PyValueError};
 use pyo3::prelude::*;
 
@@ -23,6 +24,21 @@ fn json(value: &impl serde::Serialize) -> PyResult<String> {
     serde_json::to_string(value).map_err(|e| to_py(e.into()))
 }
 
+/// The edition asked for by number, by language or by its own ID.
+fn choose<'a>(
+    library: &'a Library,
+    key: &str,
+    edition: Option<usize>,
+    language: Option<&str>,
+) -> Result<(&'a Work, &'a Edition)> {
+    let work = library.work(key)?;
+    match (edition, language, library.named_edition(work, key)) {
+        (None, Some(language), _) => library.edition_in(work, language),
+        (None, None, Some(edition)) => Ok((work, edition)),
+        _ => Ok((work, library.edition(work, edition)?)),
+    }
+}
+
 #[pyfunction]
 fn main(py: Python<'_>, args: Vec<String>) -> u8 {
     py.detach(|| isrepo::run(args))
@@ -34,8 +50,9 @@ fn search(
     category: Option<String>,
     language: Option<String>,
     author: Option<String>,
+    source: Option<String>,
 ) -> PyResult<String> {
-    json(&library()?.search(query, &Filter { category, language, author }))
+    json(&library()?.search(query, &Filter { category, language, author, source }))
 }
 
 #[pyfunction]
@@ -49,35 +66,32 @@ fn sources() -> PyResult<String> {
 }
 
 #[pyfunction]
-fn fetch(py: Python<'_>, key: &str, edition: Option<usize>) -> PyResult<PathBuf> {
+fn fetch(py: Python<'_>, key: &str, edition: Option<usize>, language: Option<String>) -> PyResult<PathBuf> {
     let library = library()?;
-    let work = library.work(key).map_err(to_py)?;
-    let edition = library.edition(work, edition).map_err(to_py)?;
+    let (_, edition) = choose(&library, key, edition, language.as_deref()).map_err(to_py)?;
     py.detach(|| library.fetch(edition)).map_err(to_py)
 }
 
 #[pyfunction]
+#[allow(clippy::too_many_arguments)]
 fn convert(
     py: Python<'_>,
     key: &str,
     format: &str,
     edition: Option<usize>,
+    language: Option<String>,
     links: bool,
     ids: bool,
     pages: bool,
 ) -> PyResult<String> {
     let format: Format = format.parse().map_err(to_py)?;
     let library = library()?;
-    let work = library.work(key).map_err(to_py)?;
-    let edition = library.edition(work, edition).map_err(to_py)?;
+    let (work, edition) = choose(&library, key, edition, language.as_deref()).map_err(to_py)?;
     py.detach(|| {
-        if edition.format != "mARkdown" {
-            return Err(Error::Invalid(format!("{} files cannot be converted yet", edition.format)));
-        }
-        let text = fs::read_to_string(library.fetch(edition)?)?;
+        let blocks = library.read(edition)?;
         let mut out = Vec::new();
         let options = ExportOptions { links, ids, pages };
-        export(&mut out, format, work, edition, library.source(&edition.source_id), &parse(&text), options)?;
+        export(&mut out, format, work, edition, library.source(&edition.source_id), &blocks, options)?;
         String::from_utf8(out).map_err(|e| Error::Invalid(e.to_string()))
     })
     .map_err(to_py)

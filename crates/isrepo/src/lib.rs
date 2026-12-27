@@ -6,7 +6,9 @@ use std::io::{self, BufWriter, Write};
 use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand};
-use isrepo_core::{default_home, export, parse, Error, ExportOptions, Filter, Format, Library, Result, Work};
+use isrepo_core::{
+    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Work,
+};
 use serde_json::{json, Value};
 
 /// Search, download and convert Islamic scholarly works.
@@ -45,19 +47,19 @@ enum Command {
     },
     /// Show a work, its editions and related works
     Show {
-        /// Work ID (oir-000023 or 23), slug or upstream ID
+        /// Work ID (oir-000023, 23 or hadith-api:bukhari), slug or upstream ID
         work: String,
     },
     /// Download a text and check it against its published checksum
     Get {
-        /// Work ID (oir-000023 or 23), slug or upstream ID
+        /// Work ID (oir-000023, 23 or hadith-api:bukhari), slug or upstream ID
         work: String,
         #[command(flatten)]
         output: OutputArgs,
     },
     /// Convert a text to txt, md, json or csv
     Export {
-        /// Work ID (oir-000023 or 23), slug or upstream ID
+        /// Work ID (oir-000023, 23 or hadith-api:bukhari), slug or upstream ID
         work: String,
         /// txt, md, json or csv. Taken from the name given to --output if left out
         #[arg(short, long)]
@@ -91,6 +93,9 @@ struct FilterArgs {
     /// Only this author
     #[arg(short, long)]
     author: Option<String>,
+    /// Only this archive, as listed by `isr sources`; oir for all of Open Islamic Repo
+    #[arg(short, long)]
+    source: Option<String>,
 }
 
 #[derive(Args)]
@@ -98,6 +103,9 @@ struct OutputArgs {
     /// Edition number, as listed by `isr show`
     #[arg(short, long)]
     edition: Option<usize>,
+    /// First edition in this language, such as tr. Other repositories are used if ours has none
+    #[arg(short, long, conflicts_with = "edition")]
+    language: Option<String>,
     /// File to write, or - for standard output [default: named after the work]
     #[arg(short, long)]
     output: Option<PathBuf>,
@@ -109,7 +117,8 @@ struct OutputArgs {
 impl FilterArgs {
     fn build(self, library: &Library) -> Result<Filter> {
         if let Some(category) = &self.category {
-            let mut known: Vec<&str> = library.works().iter().map(|w| w.category.as_str()).collect();
+            let mut known: Vec<&str> =
+                library.works().iter().chain(library.elsewhere()).map(|w| w.category.as_str()).collect();
             known.sort_unstable();
             known.dedup();
             if !known.contains(&category.as_str()) {
@@ -117,7 +126,42 @@ impl FilterArgs {
                 return Err(Error::Invalid(format!("no category \"{category}\"; there are: {known}")));
             }
         }
-        Ok(Filter { category: self.category, language: self.language, author: self.author })
+        if let Some(source) = self.source.as_ref().filter(|s| *s != "oir") {
+            if library.source(source).is_none() {
+                return Err(Error::Invalid(format!("no archive \"{source}\"; see isr sources")));
+            }
+        }
+        Ok(Filter {
+            category: self.category,
+            language: self.language,
+            author: self.author,
+            source: self.source,
+        })
+    }
+}
+
+/// What `get` and `export` work on.
+struct Choice<'a> {
+    work: &'a Work,
+    edition: &'a Edition,
+    /// File name without an extension.
+    name: String,
+}
+
+impl OutputArgs {
+    fn choose<'a>(&self, library: &'a Library, key: &str) -> Result<Choice<'a>> {
+        let work = library.work(key)?;
+        let named = library.named_edition(work, key);
+        let (work, edition, mark) = match (self.edition, &self.language, named) {
+            (Some(n), _, _) => (work, library.edition(work, Some(n))?, format!(".e{n}")),
+            (None, Some(language), _) => {
+                let (work, edition) = library.edition_in(work, language)?;
+                (work, edition, format!(".{language}"))
+            }
+            (None, None, Some(edition)) => (work, edition, format!(".{}", key.trim())),
+            (None, None, None) => (work, library.edition(work, None)?, String::new()),
+        };
+        Ok(Choice { work, edition, name: format!("{}{mark}", work.slug) })
     }
 }
 
@@ -149,14 +193,22 @@ fn execute(cli: Cli) -> Result<()> {
         Command::Search { query, filter, limit } => {
             let query = query.join(" ");
             let hits = library.search(&query, &filter.build(&library)?);
-            let total = hits.len();
-            let shown = &hits[..total.min(limit)];
-            if !cli.json && total == 0 {
+            if cli.json {
+                works(out, &hits[..hits.len().min(limit)], true)?;
+            } else if hits.is_empty() {
                 return Err(Error::NotFound(format!("nothing found for \"{query}\"")));
-            }
-            works(out, shown, cli.json)?;
-            if !cli.json && total > shown.len() {
-                writeln!(out, "\n{} of {total} shown. Use -n to see more.", shown.len())?;
+            } else {
+                let (ours, others): (Vec<&Work>, Vec<&Work>) = hits.iter().partition(|w| w.is_ours());
+                for (group, name) in [(ours, ""), (others, "In other repositories")] {
+                    if !name.is_empty() && !group.is_empty() {
+                        writeln!(out, "{}{name}\n", if hits[0].is_ours() { "\n" } else { "" })?;
+                    }
+                    let shown = &group[..group.len().min(limit)];
+                    works(out, shown, false)?;
+                    if group.len() > shown.len() {
+                        writeln!(out, "\n{} of {} shown. Use -n to see more.", shown.len(), group.len())?;
+                    }
+                }
             }
         }
         Command::List { filter } => {
@@ -172,20 +224,35 @@ fn execute(cli: Cli) -> Result<()> {
             }
         }
         Command::Get { work, output } => {
-            let work = library.work(&work)?;
-            let edition = library.edition(work, output.edition)?;
-            let name = file_name(work, output.edition, &edition.format);
+            let Choice { edition, name, .. } = output.choose(&library, &work)?;
+            let several = !edition.parts.is_empty();
+            let extension = match edition.format.as_str() {
+                "mARkdown" => "mARkdown",
+                "hadith-csv" => "csv",
+                format if format.starts_with("TEI") => "xml",
+                _ => "json",
+            };
+            // An edition in several files becomes a folder.
+            let name = if several { name } else { format!("{name}.{extension}") };
             let target = target(output.output, name, output.force)?;
-            let data = fs::read(library.fetch(edition)?)?;
-            write_target(out, target.as_deref(), &data)?;
+            let mut files = library.files(edition)?;
+            match target.as_deref() {
+                Some(folder) if several => {
+                    fs::create_dir_all(folder).map_err(|e| not_written(folder, e))?;
+                    for (name, data) in &files {
+                        write_target(out, Some(&folder.join(name)), data)?;
+                    }
+                }
+                target => {
+                    for (_, data) in files.drain(..) {
+                        write_target(out, target, &data)?;
+                    }
+                }
+            }
             report(out, target.as_deref(), cli.json)?;
         }
         Command::Export { work, format, output, no_links, no_ids, pages } => {
-            let work = library.work(&work)?;
-            let edition = library.edition(work, output.edition)?;
-            if edition.format != "mARkdown" {
-                return Err(Error::Invalid(format!("{} files cannot be converted yet", edition.format)));
-            }
+            let Choice { work, edition, name } = output.choose(&library, &work)?;
             let format = match &format {
                 Some(name) => name.parse()?,
                 None => output
@@ -194,10 +261,8 @@ fn execute(cli: Cli) -> Result<()> {
                     .and_then(|p| p.extension()?.to_str()?.parse::<Format>().ok())
                     .ok_or_else(|| Error::Invalid("choose a format: -f txt, md, json or csv".into()))?,
             };
-            let name = file_name(work, output.edition, format.extension());
-            let target = target(output.output, name, output.force)?;
-            let text = String::from_utf8(fs::read(library.fetch(edition)?)?)
-                .map_err(|_| Error::Invalid("the text is not valid UTF-8".into()))?;
+            let target = target(output.output, format!("{name}.{}", format.extension()), output.force)?;
+            let blocks = library.read(edition)?;
             let options = ExportOptions { links: !no_links, ids: !no_ids, pages };
             let mut data = Vec::new();
             if format == Format::Csv && target.is_some() {
@@ -205,7 +270,7 @@ fn execute(cli: Cli) -> Result<()> {
                 data.extend("\u{feff}".as_bytes());
             }
             let source = library.source(&edition.source_id);
-            export(&mut data, format, work, edition, source, &parse(&text), options)?;
+            export(&mut data, format, work, edition, source, &blocks, options)?;
             write_target(out, target.as_deref(), &data)?;
             report(out, target.as_deref(), cli.json)?;
         }
@@ -217,6 +282,7 @@ fn execute(cli: Cli) -> Result<()> {
                     let count = library
                         .works()
                         .iter()
+                        .chain(library.elsewhere())
                         .flat_map(|w| &w.sources)
                         .filter(|s| s.source_id == source.id)
                         .count();
@@ -236,7 +302,13 @@ fn execute(cli: Cli) -> Result<()> {
                 print_json(out, &json!({"updated": changed, "version": library.version()}))?;
             } else {
                 let state = if changed { "Updated to" } else { "Already up to date:" };
-                writeln!(out, "{state} catalog {}, {} works", library.version(), library.works().len())?;
+                let others = library.elsewhere().len();
+                writeln!(
+                    out,
+                    "{state} catalog {}, {} works, and {others} in other repositories",
+                    library.version(),
+                    library.works().len()
+                )?;
             }
         }
     }
@@ -251,7 +323,12 @@ fn works(out: &mut dyn Write, works: &[&Work], as_json: bool) -> Result<()> {
     for work in works {
         let original = work.original_title().map(|t| format!("  {t}")).unwrap_or_default();
         writeln!(out, "{}  {}{original}", work.id, work.title())?;
-        writeln!(out, "            {} · {}", author(work), work.category)?;
+        let author = author(work);
+        let gap = if author.is_empty() { "" } else { " · " };
+        writeln!(out, "            {author}{gap}{}", work.category)?;
+        if !work.is_ours() {
+            writeln!(out, "            {}", work.languages.join(" "))?;
+        }
     }
     Ok(())
 }
@@ -262,6 +339,9 @@ fn author(work: &Work) -> String {
         _ => work.author().to_owned(),
     }
 }
+
+/// Longest note printed under an edition, in characters.
+const NOTE: usize = 100;
 
 fn show(out: &mut dyn Write, library: &Library, work: &Work) -> Result<()> {
     writeln!(out, "{}\n{}\n", work.title(), author(work))?;
@@ -275,7 +355,7 @@ fn show(out: &mut dyn Write, library: &Library, work: &Work) -> Result<()> {
         "{:<12} {}\n{:<12} {}\n{:<12} {}",
         "ID", work.id, "Slug", work.slug, "Category", work.category
     )?;
-    for relation in &work.relations {
+    for relation in work.relations.iter().filter(|r| r.kind != "same_as") {
         let target = library.work(&relation.target)?;
         writeln!(out, "{:<12} {} ({})", words(&relation.kind), target.title(), target.id)?;
     }
@@ -284,6 +364,13 @@ fn show(out: &mut dyn Write, library: &Library, work: &Work) -> Result<()> {
         writeln!(out, "\nRelated works")?;
         for (kind, other) in related {
             writeln!(out, "  {}  {} is a {}", other.id, other.title(), noun(kind))?;
+        }
+    }
+    let copies = library.copies(work);
+    if !copies.is_empty() {
+        writeln!(out, "\nSame work elsewhere")?;
+        for copy in copies {
+            writeln!(out, "  {}  {}", copy.id, copy.languages.join(" "))?;
         }
     }
     writeln!(out, "\nEditions")?;
@@ -300,6 +387,10 @@ fn show(out: &mut dyn Write, library: &Library, work: &Work) -> Result<()> {
             id,
             edition.license
         )?;
+        if let Some(note) = edition.extra.get("edition_note").and_then(Value::as_str) {
+            let short: String = note.chars().take(NOTE).collect();
+            writeln!(out, "      {short}{}", if short.len() < note.len() { "…" } else { "" })?;
+        }
     }
     Ok(())
 }
@@ -320,13 +411,6 @@ fn noun(kind: &str) -> &str {
     }
 }
 
-fn file_name(work: &Work, number: Option<usize>, extension: &str) -> String {
-    match number {
-        Some(n) => format!("{}.e{n}.{extension}", work.slug),
-        None => format!("{}.{extension}", work.slug),
-    }
-}
-
 /// The file to write, or `None` for standard output. Checked before any download.
 fn target(output: Option<PathBuf>, name: String, force: bool) -> Result<Option<PathBuf>> {
     let path = match output {
@@ -343,11 +427,14 @@ fn target(output: Option<PathBuf>, name: String, force: bool) -> Result<Option<P
 
 fn write_target(out: &mut dyn Write, target: Option<&Path>, data: &[u8]) -> Result<()> {
     match target {
-        Some(path) => fs::write(path, data)
-            .map_err(|e| Error::Invalid(format!("could not write {}: {e}", path.display())))?,
+        Some(path) => fs::write(path, data).map_err(|e| not_written(path, e))?,
         None => out.write_all(data)?,
     }
     Ok(())
+}
+
+fn not_written(path: &Path, e: io::Error) -> Error {
+    Error::Invalid(format!("could not write {}: {e}", path.display()))
 }
 
 fn report(out: &mut dyn Write, target: Option<&Path>, as_json: bool) -> Result<()> {

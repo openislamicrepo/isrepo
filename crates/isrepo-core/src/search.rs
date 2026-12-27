@@ -8,12 +8,18 @@ pub struct Filter {
     pub category: Option<String>,
     pub language: Option<String>,
     pub author: Option<String>,
+    /// ID of an archive, or `oir` for everything in Open Islamic Repo.
+    pub source: Option<String>,
 }
 
 impl Filter {
     fn accepts(&self, work: &Work) -> bool {
         self.category.as_ref().is_none_or(|c| *c == work.category)
             && self.language.as_ref().is_none_or(|l| work.languages.contains(l))
+            && self.source.as_ref().is_none_or(|s| match s.as_str() {
+                "oir" => work.is_ours(),
+                _ => work.sources.iter().any(|e| e.source_id == *s),
+            })
             && self.author.as_ref().is_none_or(|a| {
                 let words = words(work.author.values().map(String::as_str));
                 fold(a).split_whitespace().all(|q| words.iter().any(|w| w.starts_with(q)))

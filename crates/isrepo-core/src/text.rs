@@ -32,6 +32,9 @@ pub struct Block {
     pub part: Part,
     pub volume: Option<u32>,
     pub page: Option<u32>,
+    /// Number of a hadith, or surah and verse, where the source file gives it apart from the text.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub label: Option<String>,
     pub text: String,
     /// The halves of a line of verse.
     #[serde(skip_serializing_if = "Vec::is_empty")]
@@ -205,6 +208,7 @@ impl Reader {
             part: draft.part,
             volume,
             page,
+            label: None,
             text,
             hemistichs,
         });

@@ -19,7 +19,7 @@ impl fmt::Display for Error {
         match self {
             Error::NotFound(m) | Error::Network(m) | Error::Checksum(m) | Error::Invalid(m) => f.write_str(m),
             Error::Io(e) => e.fmt(f),
-            Error::Json(e) => write!(f, "invalid catalog data: {e}"),
+            Error::Json(e) => write!(f, "the data cannot be read: {e}"),
         }
     }
 }
