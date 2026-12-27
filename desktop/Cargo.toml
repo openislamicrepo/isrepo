@@ -1,0 +1,33 @@
+# The isrepo app as a program with an installer. `isr app` shows the same page in a browser window.
+# Not part of the workspace: Tauri needs system libraries that the command line does not.
+[workspace]
+
+[package]
+name = "isrepo-app"
+version = "0.0.3"
+description = "Read and collect Islamic scholarly works"
+authors = ["Bayram Kotan"]
+edition = "2021"
+rust-version = "1.85"
+license = "MIT"
+repository = "https://github.com/openislamicrepo/isrepo"
+publish = false
+
+[features]
+# On in every release build. The Tauri CLI adds it by itself; FreeBSD is built without that CLI.
+custom-protocol = ["tauri/custom-protocol"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+isrepo = { path = "../crates/isrepo" }
+serde_json = "1"
+tauri = { version = "2", features = [] }
+tauri-plugin-dialog = "2"
+tauri-plugin-opener = "2"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true

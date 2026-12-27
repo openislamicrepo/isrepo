@@ -12,6 +12,26 @@ cargo install isrepo
 
 Each gives you the same program under two names, `isr` and `isrepo`. Programs without an installer are attached to every [release](https://github.com/openislamicrepo/isrepo/releases).
 
+## The app
+
+The same library in a window: shelves by century, reading, search inside a text, favourites and export, in twenty languages.
+
+```text
+isr app
+```
+
+It comes with every one of the packages above and needs nothing else. It opens in a window of Chrome, Edge, Chromium or Brave, or in a tab of another browser, and ends when you close it. It works on this computer only: the page is served to your own browser, nothing is sent anywhere, and texts are downloaded once and then read offline.
+
+| Option | Effect |
+| :--- | :--- |
+| `--tab` | Opens a tab of the default browser instead of a window |
+| `--no-open` | Only prints the address |
+| `--port N` | Uses this port instead of any free one |
+
+`pip` also installs `isrepo-app`, which opens it without a terminal.
+
+Prefer an installer? Every [release](https://github.com/openislamicrepo/isrepo/releases) has the app as a program of its own: `deb`, `rpm` and AppImage for Linux, a setup file for Windows, a `dmg` for macOS and an archive for FreeBSD. The Windows and macOS files are not signed by a paid certificate, so the system asks before it opens them the first time.
+
 ## Use
 
 Search in any script or spelling:
@@ -85,7 +105,7 @@ isr export tafsir-api:ibn-kathir -l en -f txt
 isr export turkish_shahin -f json
 ```
 
-Each file is fetched from its own repository, at a fixed commit, and checked against a SHA-256 like the rest. `isr show` tells where a text has gaps. An edition in several files, such as a tafsir with a file per surah, is saved by `isr get` as a folder and by `isr export` as one text.
+Each file is fetched from its own repository, at a fixed commit, and checked against a SHA-256 like the rest. If Open Islamic Repo cannot be reached, a text of ours is fetched from the archive it came from. `isr show` tells where a text has gaps. An edition in several files, such as a tafsir with a file per surah, is saved by `isr get` as a folder and by `isr export` as one text.
 
 
 ## Python
@@ -127,6 +147,6 @@ Downloaded texts and catalogs are kept in the `isrepo` folder of your user data 
 
 ## Licence
 
-The program is under the [MIT licence](LICENSE). The built-in catalog is from Open Islamic Repo, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
+The program and the app are under the [MIT licence](LICENSE); the fonts of the app are under the [Open Font License](crates/isrepo/ui/fonts/LICENSE.txt). The built-in catalog is from Open Islamic Repo, [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/).
 
 **The texts have their own licences.** Those of other repositories are given as each repository states them; whether that covers a modern translation or tafsir is not checked here. Those from OpenITI are [CC BY-NC-SA 4.0](https://creativecommons.org/licenses/by-nc-sa/4.0/): no commercial use, credit required, and adaptations under the same licence. Every export ends with its source and licence for this reason, also with `--no-links` and `--no-ids`.

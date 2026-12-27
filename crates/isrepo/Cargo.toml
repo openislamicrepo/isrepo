@@ -1,6 +1,6 @@
 [package]
 name = "isrepo"
-description = "Search, download and convert Islamic scholarly works from the command line"
+description = "Search, read, download and convert Islamic scholarly works: command line and desktop app"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -15,5 +15,13 @@ default-run = "isr"
 
 [dependencies]
 clap = { version = "4", features = ["derive"] }
+dirs = "6"
+getrandom = "0.3"
+include_dir = "0.7"
 isrepo-core.workspace = true
+open = "5"
+serde = { version = "1", features = ["derive"] }
 serde_json.workspace = true
+sha2 = "0.10"
+tiny_http = "0.12"
+ureq = { version = "3", features = ["platform-verifier"] }

@@ -10,6 +10,7 @@ permissions:
 
 env:
   CARGO_TERM_COLOR: always
+  LINUX_PACKAGES: libwebkit2gtk-4.1-dev librsvg2-dev libayatana-appindicator3-dev libxdo-dev patchelf rpm
 
 jobs:
   test:
@@ -25,6 +26,10 @@ jobs:
           test "$(cat VERSION)" = "$version"
           cargo metadata --no-deps --locked --format-version 1 | jq -e --arg v "$version" 'all(.packages[]; .version == $v)'
           jq -e --arg v "$version" '.version == $v' npm/package.json
+          grep -A1 '^name = "isrepo-app"' desktop/Cargo.toml | grep -x "version = \"$version\""
+          for package in isrepo-app isrepo isrepo-core; do
+            grep -A1 "^name = \"$package\"" desktop/Cargo.lock | grep -x "version = \"$version\""
+          done
           echo "version=$version" >> "$GITHUB_OUTPUT"
       - run: cargo test --locked
 
@@ -67,6 +72,14 @@ jobs:
           "$isr" export 90 -f txt -o - | grep "CC-BY-NC-SA-4.0"
           "$isr" export 23 -l tr -f txt -o - | grep "hadith-api:bukhari"
           "$isr" export tafsir-api:qushayri -f txt -o - | grep "tafsir-api:qushayri"
+          # The app: its page and its answers, without a window.
+          "$isr" app --no-open > address & app=$!
+          for i in $(seq 20); do grep -q http address && break; sleep 0.5; done
+          url=$(grep -o 'http://[^ ]*' address | tr -d '\r'); key="${url#*key=}"; host="${url%%/\?*}"
+          curl -fsS "$url" | grep app.js
+          curl -fsS -X POST -H "X-Isrepo-Key: $key" -d '{"query":{"text":"buhari"},"from":0,"count":3,"ui":"tr"}' "$host/call/works" | grep oir-000023
+          test "$(curl -s -o /dev/null -w '%{http_code}' -X POST -d '{}' "$host/call/boot")" = 403
+          kill $app
       - name: Build the Python wheel
         run: |
           cp README.md LICENSE python/
@@ -123,6 +136,77 @@ jobs:
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 ||
             gh release create "$GITHUB_REF_NAME" --title "$GITHUB_REF_NAME: isrepo" --generate-notes --verify-tag
           gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+
+  # The app with an installer. Each system adds its own files, so one that fails does not hold up the packages.
+  desktop:
+    needs: [test, release]
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { runner: ubuntu-24.04, name: linux-x64, bundles: "deb,rpm,appimage" }
+          - { runner: ubuntu-24.04-arm, name: linux-arm64, bundles: "deb,rpm,appimage" }
+          - { runner: windows-latest, name: windows-x64, bundles: nsis }
+          - { runner: macos-latest, name: macos, bundles: dmg, target: universal-apple-darwin }
+    runs-on: ${{ matrix.runner }}
+    name: desktop ${{ matrix.name }}
+    permissions:
+      contents: write
+    defaults:
+      run:
+        shell: bash
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@v6
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y $LINUX_PACKAGES
+      - if: runner.os == 'macOS'
+        run: rustup target add aarch64-apple-darwin x86_64-apple-darwin
+      - run: npm ci
+      - name: Build
+        env:
+          APPIMAGE_EXTRACT_AND_RUN: "1"
+        run: npm run tauri -- build --ci --bundles ${{ matrix.bundles }} ${{ matrix.target && format('--target {0}', matrix.target) || '' }} -- --locked
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir -p dist
+          find target -path '*/release/bundle/*' -type f \( -name '*.deb' -o -name '*.rpm' -o -name '*.AppImage' -o -name '*-setup.exe' -o -name '*.dmg' \) | while read -r file; do
+            cp "$file" "dist/isrepo-app-${{ needs.test.outputs.version }}-${{ matrix.name }}.${file##*.}"
+          done
+          ls -l dist
+          gh release upload "$GITHUB_REF_NAME" dist/* --clobber
+
+  freebsd:
+    needs: [test, release]
+    runs-on: ubuntu-latest
+    name: desktop freebsd-x64
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v6
+      - uses: vmactions/freebsd-vm@v1
+        with:
+          usesh: true
+          mem: 6144
+          prepare: pkg install -y rust pkgconf ca_root_nss webkit2-gtk_41
+          run: |
+            set -e
+            cd desktop
+            cargo build --release --locked --features custom-protocol
+            mkdir -p ../dist/isrepo
+            cp target/release/isrepo-app ../dist/isrepo/
+            rm -rf target
+      - name: Add to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp desktop/freebsd/* LICENSE dist/isrepo/
+          cp "desktop/icons/128x128@2x.png" dist/isrepo/isrepo.png
+          name="isrepo-app-${{ needs.test.outputs.version }}-freebsd-x64.tar.gz"
+          tar -czf "$name" -C dist isrepo
+          gh release upload "$GITHUB_REF_NAME" "$name" --clobber
 
   pypi:
     needs: release

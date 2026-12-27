@@ -1,0 +1,94 @@
+//! The app as its page and as a stranger would talk to it.
+
+use std::io::{BufRead, BufReader, Read, Write};
+use std::net::TcpStream;
+use std::process::{Child, Command, Stdio};
+
+use isrepo::app::{App, PAGE};
+use serde_json::{json, Value};
+
+struct Running(Child, String, String);
+
+impl Drop for Running {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+fn start(home: &str) -> Running {
+    let home = std::env::temp_dir().join(format!("isrepo-{home}-{}", std::process::id()));
+    let mut child = Command::new(env!("CARGO_BIN_EXE_isr"))
+        .args(["app", "--no-open"])
+        .env("ISREPO_HOME", home)
+        .stdout(Stdio::piped())
+        .spawn()
+        .unwrap();
+    let mut line = String::new();
+    BufReader::new(child.stdout.take().unwrap()).read_line(&mut line).unwrap();
+    let address = line.split("http://").nth(1).unwrap().trim();
+    let (host, key) = address.split_once("/?key=").unwrap();
+    Running(child, host.to_owned(), key.to_owned())
+}
+
+impl Running {
+    fn ask(&self, method: &str, path: &str, host: &str, key: &str, body: &str) -> (u16, String) {
+        let mut stream = TcpStream::connect(&self.1).unwrap();
+        write!(
+            stream,
+            "{method} {path} HTTP/1.1\r\nHost: {host}\r\nX-Isrepo-Key: {key}\r\nConnection: close\r\nContent-Length: {}\r\n\r\n{body}",
+            body.len()
+        )
+        .unwrap();
+        let mut answer = Vec::new();
+        stream.read_to_end(&mut answer).unwrap();
+        let answer = String::from_utf8_lossy(&answer).into_owned();
+        (answer[9..12].parse().unwrap(), answer)
+    }
+}
+
+#[test]
+fn answers_only_its_own_page() {
+    let app = start("server");
+    let (host, key) = (app.1.clone(), app.2.clone());
+    let (code, page) = app.ask("GET", "/", &host, "", "");
+    assert!(code == 200 && page.contains("app.js") && page.contains("default-src 'none'"), "{page}");
+    let (code, boot) = app.ask("POST", "/call/boot", &host, &key, "{}");
+    assert!(code == 200 && boot.contains("\"works\":7587"), "{boot}");
+    // Without the key, with another name for this address, and outside the page's folder.
+    assert_eq!(app.ask("POST", "/call/boot", &host, "guess", "{}").0, 403);
+    assert_eq!(app.ask("GET", "/", "example.com", &key, "").0, 403);
+    assert_eq!(app.ask("GET", "/../Cargo.toml", &host, &key, "").0, 404);
+    assert_eq!(app.ask("GET", "/file/none", &host, &key, "").0, 404);
+    let (_, visit) = app.ask("POST", "/call/visit", &host, &key, r#"{"url":"file:///etc/passwd"}"#);
+    assert!(visit.contains("\"error\""), "{visit}");
+}
+
+#[test]
+fn finds_works_and_keeps_the_shelf_of_the_reader() {
+    let home = std::env::temp_dir().join(format!("isrepo-app-{}", std::process::id()));
+    let app = App::open(home.clone(), home.join("app.json"), false).unwrap();
+    let call = |command: &str, args: Value| app.call(command, args, &|_| ());
+    let found =
+        call("works", json!({"query": {"text": "buhari"}, "from": 0, "count": 5, "ui": "tr"})).unwrap();
+    assert_eq!(found["rows"][0]["id"], "oir-000023");
+    assert_eq!(found["rows"][0]["title"], "Sahîh-i Buhârî");
+    let work = call("work", json!({"id": "oir-000023", "ui": "en"})).unwrap();
+    assert!(work["editions_list"].as_array().unwrap().len() > 1);
+    assert!(call("centuries", json!({"query": {}})).unwrap()["3"].as_u64().unwrap() > 100);
+    call("save_state", json!({"state": {"theme": "dark"}})).unwrap();
+    assert_eq!(call("boot", Value::Null).unwrap()["state"]["theme"], "dark");
+    assert_eq!(call("shelf", Value::Null).unwrap()["bytes"], 0);
+    assert_eq!(call("nothing", Value::Null), Err("failed"));
+    assert_eq!(call("work", json!({"id": "oir-999999", "ui": "en"})).unwrap_err(), "failed");
+    std::fs::remove_dir_all(home).unwrap();
+}
+
+#[test]
+fn every_file_the_page_asks_for_is_there() {
+    let page = PAGE.get_file("index.html").unwrap().contents_utf8().unwrap();
+    for name in page.split('"').filter(|s| s.contains('.') && !s.contains(' ')) {
+        assert!(PAGE.get_file(name).is_some(), "{name}");
+    }
+    assert_eq!(PAGE.get_dir("lang").unwrap().files().count(), 20);
+}

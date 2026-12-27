@@ -1,4 +1,6 @@
-//! The `isr` command line. The library behind it is [`isrepo_core`].
+//! The `isr` command line and the isrepo app. The library behind both is [`isrepo_core`].
+
+pub mod app;
 
 use std::ffi::OsString;
 use std::fs;
@@ -80,6 +82,19 @@ enum Command {
     Sources,
     /// Download the latest catalog
     Update,
+    /// Open the library in a window: shelves, reading, search in a text, export
+    #[command(visible_alias = "gui")]
+    App {
+        /// Open it in a tab of the default browser instead of a window of its own
+        #[arg(long)]
+        tab: bool,
+        /// Only print the address, to open it yourself
+        #[arg(long, conflicts_with = "tab")]
+        no_open: bool,
+        /// Port on this computer [default: any free one]
+        #[arg(long, default_value_t = 0, hide_default_value = true)]
+        port: u16,
+    },
 }
 
 #[derive(Args)]
@@ -186,6 +201,14 @@ pub fn run(args: impl IntoIterator<Item = impl Into<OsString> + Clone>) -> u8 {
 }
 
 fn execute(cli: Cli) -> Result<()> {
+    if let Command::App { tab, no_open, port } = cli.command {
+        let window = match (tab, no_open) {
+            (_, true) => app::Window::None,
+            (true, _) => app::Window::Tab,
+            _ => app::Window::Own,
+        };
+        return Ok(app::serve(app::App::of_this_computer()?, port, window)?);
+    }
     let mut library = Library::open(default_home())?;
     let mut out = BufWriter::new(io::stdout().lock());
     let out = &mut out;
@@ -296,6 +319,7 @@ fn execute(cli: Cli) -> Result<()> {
                 }
             }
         }
+        Command::App { .. } => unreachable!("handled above"),
         Command::Update => {
             let changed = library.update()?;
             if cli.json {

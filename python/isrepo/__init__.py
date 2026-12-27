@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import signal
 import sys
 from pathlib import Path
 from typing import Any
@@ -10,7 +11,7 @@ from typing import Any
 from . import _isrepo
 from ._isrepo import __version__
 
-__all__ = ["search", "work", "sources", "fetch", "export", "update", "__version__"]
+__all__ = ["search", "work", "sources", "fetch", "export", "update", "app", "__version__"]
 
 
 def search(
@@ -67,4 +68,12 @@ def update() -> tuple[bool, str]:
 
 
 def main() -> None:
+    # Python would only take note of Ctrl+C while the program runs.
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
     sys.exit(_isrepo.main(["isr", *sys.argv[1:]]))
+
+
+def app() -> None:
+    """Open the desktop app and return when its window is closed."""
+    signal.signal(signal.SIGINT, signal.SIG_DFL)
+    sys.exit(_isrepo.main(["isr", "app"]))

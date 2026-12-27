@@ -1,7 +1,7 @@
 {
   "name": "isrepo-js",
-  "version": "0.0.2",
-  "description": "Search, download and convert Islamic scholarly works",
+  "version": "0.0.3",
+  "description": "Search, read, download and convert Islamic scholarly works: library, command line and desktop app",
   "keywords": ["islamic", "arabic", "openiti", "corpus", "cli"],
   "homepage": "https://openislamicrepo.com",
   "repository": { "type": "git", "url": "git+https://github.com/openislamicrepo/isrepo.git", "directory": "npm" },

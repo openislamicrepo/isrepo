@@ -1,0 +1,8 @@
+[Desktop Entry]
+Type=Application
+Name=isrepo
+Comment=Read and collect Islamic scholarly works
+Exec=isrepo-app
+Icon=isrepo
+Categories=Education;
+Terminal=false

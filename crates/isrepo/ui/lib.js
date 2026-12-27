@@ -1,0 +1,137 @@
+// Small helpers shared by the views.
+export { call } from "./bridge.js";
+
+/** Builds an element: h("a.row", { href, onclick }, child, "text", null). */
+export function h(tag, props = {}, ...children) {
+  const [name, ...classes] = tag.split(".");
+  const element = document.createElement(name || "div");
+  if (classes.length) element.className = classes.join(" ");
+  for (const [key, value] of Object.entries(props)) {
+    if (value === undefined || value === null || value === false) continue;
+    if (key.startsWith("on")) element.addEventListener(key.slice(2), value);
+    else if (key === "style") for (const [k, v] of Object.entries(value)) element.style.setProperty(k, v);
+    else if (key === "value" || key === "checked") element[key] = value;
+    else element.setAttribute(key, value === true ? "" : value);
+  }
+  element.append(...children.flat(Infinity).filter((c) => c !== null && c !== undefined && c !== false));
+  return element;
+}
+
+const PATHS = {
+  library: "M3 20.5h18M5 20.5V5h3.5v15.500M8.500 20.500V8H12v12.500M13.300 8.800l3.200-.9 3.400 12.100",
+  mine: "M6 3.500h12v17l-6-4.300-6 4.300z",
+  settings: "M4 7h9M17 7h3M4 17h3M11 17h9M15 4.800v4.400M9 14.800v4.400",
+  search: "M10.500 4a6.500 6.500 0 1 0 0 13 6.500 6.500 0 0 0 0-13zM15.300 15.300 20.500 20.500",
+  back: "M14.500 5 7.500 12l7 7",
+  forward: "M9.500 5l7 7-7 7",
+  close: "M5.500 5.500l13 13M18.500 5.500l-13 13",
+  contents: "M4 6h2M9 6h11M4 12h2M9 12h11M4 18h2M9 18h11",
+  text: "M3 19 8.500 5h1L15 19M5 14.500h8M16 19l2.800-7h.8l2.400 7M16.800 17h4.400",
+  star: "M12 3.800l2.500 5.300 5.800.7-4.300 4 1.100 5.700L12 16.700l-5.100 2.800L8 13.800l-4.300-4 5.800-.7z",
+  down: "M12 4v11M7 10.500l5 5 5-5M5 20h14",
+  check: "M5 12.500l4.500 4.500L19 7.500",
+  bin: "M5 7h14M10 7V4.500h4V7M7 7l.8 13h8.400L17 7",
+  out: "M12 15V4M7.500 8 12 3.500 16.500 8M5 13v7h14v-7",
+  before: "M6 15l6-6 6 6",
+  after: "M6 9l6 6 6-6",
+  shelves: "M3 11h18M3 21h18M5.500 11V4M9 11V4M12.500 11V6M5.500 21v-7M9 21v-6M14 21v-7M18 21v-7",
+};
+
+export function icon(name) {
+  const svg = document.createElementNS("http://www.w3.org/2000/svg", "svg");
+  svg.setAttribute("viewBox", "0 0 24 24");
+  svg.setAttribute("aria-hidden", "true");
+  const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+  path.setAttribute("d", PATHS[name]);
+  svg.append(path);
+  return svg;
+}
+
+export const button = (name, label, onclick, extra = {}) =>
+  h("button.icon", { type: "button", title: label, "aria-label": label, onclick, ...extra }, icon(name));
+
+// The sentences of the interface.
+export let t = {};
+export let ui = "en";
+export const MENU = {
+  en: "English", tr: "Türkçe", ar: "العربية", zh: "简体中文", hi: "हिन्दी", es: "Español", fr: "Français", bn: "বাংলা",
+  pt: "Português", ru: "Русский", id: "Bahasa Indonesia", ur: "اردو", de: "Deutsch", ja: "日本語", mr: "मराठी",
+  vi: "Tiếng Việt", te: "తెలుగు", ha: "Hausa", sw: "Kiswahili", fa: "فارسی",
+};
+let languageNames;
+
+export async function speak(language) {
+  t = await (await fetch(`lang/${language}.json`)).json();
+  ui = language;
+  document.documentElement.lang = language;
+  document.documentElement.dir = t.dir;
+  try {
+    languageNames = new Intl.DisplayNames([language, "en"], { type: "language", fallback: "none" });
+  } catch {
+    languageNames = null;
+  }
+}
+
+export function languageName(code) {
+  let name;
+  try {
+    name = languageNames?.of(code);
+  } catch {
+    // Not a code this system knows.
+  }
+  return name || code;
+}
+
+export const number = (n) => n.toLocaleString(ui === "ar" || ui === "fa" || ui === "ur" ? "en" : ui);
+export function megabytes(bytes) {
+  const n = bytes / 1e6;
+  return t.mb.replace("{n}", number(Number(n >= 100 ? n.toFixed(0) : n >= 0.095 ? n.toFixed(1) : Math.max(n, 0.01).toFixed(2))));
+}
+export const century = (n) => (n === 0 ? t.elsewhere : t.century.replace("{n}", t.ordinals[n - 1] ?? n));
+export const died = (work) => (work.ah && work.ce ? t.died.replace("{ah}", work.ah).replace("{ce}", work.ce) : "");
+export const category = (id) => t.cats[id] ?? id;
+
+const GROUPS = {
+  quran: ["quran", "ulum-al-quran", "tafsir"],
+  hadith: ["hadith", "hadith-commentary", "usul-al-hadith", "rijal"],
+  law: ["fiqh", "usul-al-fiqh", "aqidah", "tasawwuf"],
+  history: ["sira", "biography", "history", "geography", "bibliography", "periodicals"],
+  letters: ["literature", "grammar", "lexicography"],
+  reason: ["philosophy", "science"],
+};
+export { GROUPS };
+export const groupOf = (id) => Object.keys(GROUPS).find((g) => GROUPS[g].includes(id)) ?? "other";
+
+export const RTL = new Set(["ar", "fa", "ur", "ps", "ug", "prs", "he", "nqo", "ku", "ks", "sd"]);
+/** Attributes for a text in a given language. */
+export const inLanguage = (code) => ({ lang: code, dir: RTL.has(code) ? "rtl" : "auto" });
+
+let hide;
+export function toast(text) {
+  const element = document.getElementById("toast");
+  element.textContent = text;
+  element.classList.add("on");
+  clearTimeout(hide);
+  hide = setTimeout(() => element.classList.remove("on"), 4500);
+}
+
+/** Tells what went wrong. A download the reader stopped is not a mistake. */
+export function report(error) {
+  if (error !== "cancelled") toast(t[error === "offline" || error === "unwritable" ? error : "failed"]);
+}
+
+// Letters without vowel signs and spelling variants, as the engine compares them.
+const VARIANTS = { "ٱ": "ا", "أ": "ا", "إ": "ا", "آ": "ا", "ى": "ي", "ی": "ي", "ئ": "ي", "ؤ": "و", "ة": "ه", "ک": "ك", "گ": "ك", "ı": "i" };
+export function plain(text) {
+  const bare = text.normalize("NFKD").replace(/[\p{M}ـ'’‘`ʿʾʼ]/gu, "").toLowerCase();
+  return bare.replace(/[ٱأإآىیئؤةکگı]/g, (c) => VARIANTS[c]).replace(/^ال(?=..)/, "");
+}
+
+/** The text with the words of a search marked. */
+export function marked(text, query) {
+  const words = plain(query ?? "") && query.split(/[\s\p{P}]+/u).map(plain).filter(Boolean);
+  if (!words) return [text];
+  // Short words only as a whole: many longer ones hold them.
+  const hit = (word) => words.some((w) => (w.length < 4 ? word === w || (word.length === w.length + 1 && /^[وفبلك]/.test(word) && word.endsWith(w)) : word.includes(w)));
+  return text.split(/([\s\p{P}]+)/u).map((word, i) => (i % 2 === 0 && word && hit(plain(word)) ? h("mark", {}, word) : word));
+}

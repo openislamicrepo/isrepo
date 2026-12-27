@@ -1,0 +1,46 @@
+{
+  "$schema": "https://schema.tauri.app/config/2",
+  "productName": "isrepo",
+  "identifier": "com.openislamicrepo.isrepo",
+  "build": {
+    "frontendDist": "../crates/isrepo/ui"
+  },
+  "app": {
+    "withGlobalTauri": true,
+    "windows": [
+      {
+        "label": "main",
+        "title": "isrepo",
+        "width": 1240,
+        "height": 820,
+        "minWidth": 340,
+        "minHeight": 480
+      }
+    ],
+    "security": {
+      "csp": "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self'; connect-src ipc: http://ipc.localhost 'self'"
+    }
+  },
+  "bundle": {
+    "active": true,
+    "targets": "all",
+    "category": "Education",
+    "publisher": "Open Islamic Repo",
+    "copyright": "© 2026 Bayram Kotan, MIT licence",
+    "homepage": "https://openislamicrepo.com",
+    "shortDescription": "Read and collect Islamic scholarly works",
+    "longDescription": "The library of Open Islamic Repo: thousands of hadith, tafsir, fiqh, history and literature works in full text, to search, read, keep and export.",
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/128x128@2x.png",
+      "icons/icon.icns",
+      "icons/icon.ico"
+    ],
+    "macOS": {
+      "minimumSystemVersion": "11.0",
+      "signingIdentity": "-"
+    },
+    "license": "MIT"
+  }
+}
