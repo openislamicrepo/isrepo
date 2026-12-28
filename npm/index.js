@@ -51,8 +51,14 @@ function exportText(key, format, options = {}) {
   return run(["export", ...args, "--", String(key)]);
 }
 
+function cite(key, style = "apa", options = {}) {
+  const args = [`--style=${style}`, ...option("page", options.page), ...option("number", options.number), ...option("names", options.names), ...option("edition", options.edition)];
+  const [{ note, entry }] = json(["cite", ...args, "--", String(key)]);
+  return { note, entry };
+}
+
 function update() {
   return json(["update"]);
 }
 
-module.exports = { search, work, sources, get, exportText, update, binary };
+module.exports = { search, work, sources, get, exportText, cite, update, binary };

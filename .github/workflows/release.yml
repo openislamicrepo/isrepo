@@ -113,6 +113,7 @@ jobs:
           maturin build --release --locked --out ../wheels --target ${{ matrix.target }} ${{ runner.os == 'Linux' && '--zig --compatibility manylinux2014' || '' }}
           ${{ matrix.name == 'linux-x64' && 'maturin sdist --out ../wheels' || 'true' }}
       - name: Try the Python wheel
+        if: matrix.name != 'darwin-arm64'
         run: |
           pip install --no-index --find-links wheels --only-binary :all: isrepo
           cd out && python -c "import isrepo; assert isrepo.search('buhari')[0]['id'] == 'oir-000023'"

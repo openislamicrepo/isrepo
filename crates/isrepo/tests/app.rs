@@ -87,7 +87,28 @@ fn finds_works_and_keeps_the_shelf_of_the_reader() {
     call("clear", Value::Null).unwrap();
     assert_eq!(std::fs::read_dir(file).unwrap().count(), 0);
     let (name, backup) = app.export(json!({"backup": true}), &|_| ()).unwrap();
-    assert_eq!((name.as_str(), &*backup), ("isrepo-backup.json", &br#"{"theme":"dark"}"#[..]));
+    let backup: Value = serde_json::from_slice(&backup).unwrap();
+    assert_eq!((name.as_str(), &backup), ("isrepo-backup.json", &json!({"theme": "dark", "notes": []})));
+
+    let note = json!({"id": "a1", "work": "oir-000023", "edition": "openiti/0256Bukhari.Sahih.JK000110-ara1",
+        "at": 4, "from": 0, "to_at": 4, "to": 5, "quote": "words", "volume": 1, "page": 23, "label": null, "time": 5});
+    assert_eq!(call("notes_load", json!({"notes": [note, {"id": "b"}, 7]})).unwrap(), 1);
+    let changed = call("note_change", json!({"note": "a1", "color": 2, "words": " mine "})).unwrap();
+    assert_eq!(
+        (&changed["color"], &changed["note"], &changed["page"]),
+        (&json!(2), &json!("mine"), &json!(23))
+    );
+    let all = call("notes", json!({"ui": "tr"})).unwrap();
+    assert_eq!((&all["notes"][0]["index"], &all["works"][0]["title"]), (&json!(0), &json!("Sahîh-i Buhârî")));
+    let way = json!({"notes": {"format": "md", "style": "bibtex", "ui": "tr", "day": "2026-12-28", "list": "Kaynakça"}});
+    let (name, text) = app.export(way, &|_| ()).unwrap();
+    assert!(name == "isrepo-notes.md" && String::from_utf8(text).unwrap().contains("*Sahîh-i Buhârî*, 1:23"));
+    let cite = json!({"id": "oir-000023", "edition": 0, "style": "bibtex", "ui": "tr", "day": "2026-12-28"});
+    let (name, text) = app.export(json!({"cite": cite}), &|_| ()).unwrap();
+    assert!(name == "oir-000023.bib" && text.starts_with(b"@book{oir-000023"));
+    call("note_remove", json!({"note": "a1"})).unwrap();
+    assert_eq!(call("notes", json!({"ui": "tr"})).unwrap()["notes"], json!([]));
+    assert_eq!(call("notes_here", Value::Null), Err("failed"));
     std::fs::remove_dir_all(home).unwrap();
 }
 

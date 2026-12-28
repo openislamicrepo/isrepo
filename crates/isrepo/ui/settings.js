@@ -5,7 +5,7 @@ import { h, icon, call, t, ui, speak, MENU, dressText, languageName, megabytes, 
 export const FIRST = {
   language: null, theme: "auto", scale: 1, start: "library", others: true, view: "shelves",
   size: 1, lines: 1, width: 1, face: "amiri", paper: "auto", justify: false, pages: true,
-  export: { format: "txt", links: true, ids: true, pages: false },
+  export: { format: "txt", links: true, ids: true, pages: false }, cite: null,
 };
 
 /** What a saved state or a backup holds, without anything this program does not know. */
@@ -16,6 +16,7 @@ export function known(saved) {
   const flag = (key) => { if (typeof saved[key] === "boolean") state[key] = saved[key]; };
   if (saved.language in MENU) state.language = saved.language;
   among("theme", ["auto", "light", "dark"]);
+  among("cite", ["apa", "chicago", "mla", "isnad", "bibtex", "ris"]);
   among("start", ["library", "mine", "last"]);
   among("view", ["shelves", "list"]);
   among("paper", ["auto", "white", "cream", "night"]);
@@ -30,7 +31,7 @@ export function known(saved) {
 }
 
 /** Asks before something is lost. */
-function sure(question, label) {
+export function sure(question, label) {
   const dialog = document.getElementById("dialog");
   return new Promise((done) => {
     let yes = false;
@@ -146,6 +147,7 @@ export function settings(section, topic, { state, info, save, refresh }) {
           const saved = JSON.parse(await file.files[0].text());
           if (!Array.isArray(saved?.favourites) || !Array.isArray(saved.recent)) throw 0;
           await call("save_state", { state: known(saved) });
+          if (Array.isArray(saved.notes)) await call("notes_load", { notes: saved.notes });
           location.replace("#/settings/store");
           location.reload();
         } catch {

@@ -3,10 +3,12 @@ import { h, button, icon, call, t, ui, speak, MENU, SCALES, GROUPS, category, ce
 import { cover, row, spine } from "./books.js";
 import { reader } from "./reader.js";
 import { lasting } from "./share.js";
+import { citing } from "./cite.js";
+import { notes } from "./notes.js";
 import { known, settings } from "./settings.js";
 
 const $ = (id) => document.getElementById(id);
-const VIEWS = ["library", "mine", "settings", "work", "reader"];
+const VIEWS = ["library", "mine", "notes", "settings", "work", "reader"];
 const PER_SHELF = 40;
 const PER_LIST = 60;
 
@@ -267,7 +269,8 @@ async function work(id) {
         h("div.actions", {},
           best ? h("a.main", { href: `#/r/${id}/${best.index}` }, last ? t.cont : t.read, last || best.saved ? null : h("small", {}, megabytes(best.size))) : null,
           star,
-          best ? h("button.plain", { type: "button", onclick: () => exporting(w, best) }, icon("out"), h("span", {}, t.export)) : null))),
+          best ? h("button.plain", { type: "button", onclick: () => exporting(w, best) }, icon("out"), h("span", {}, t.export)) : null,
+          editions.length ? h("button.plain", { type: "button", onclick: () => citing(w, (best ?? editions[0]).index, { state, save }) }, icon("cite"), h("span", {}, t.cite.cite)) : null))),
     lasting(w, "below"),
     h("div.body", {},
       w.copies.length ? h("section", {}, h("h2", {}, t.same), h("div.rows", {}, w.copies.map((c) => row(c, info.sources.find((s) => s.id === (c.ours ? "openiti" : c.id.split(":")[0]))?.name)))) : null,
@@ -356,27 +359,28 @@ async function refresh(what) {
 // ---- Moving around ----
 
 function navigation() {
-  const link = (view, address) => h("a", { href: address, "data-to": view }, icon(view), h("span", {}, t[view === "library" ? "lib" : view]));
+  const link = (view, address) => h("a", { href: address, "data-to": view }, icon(view), h("span", {}, view === "notes" ? t.notes.notes : t[view === "library" ? "lib" : view]));
   $("nav").replaceChildren(h("a.brand", { href: "#/", "aria-hidden": "true", tabindex: "-1" }, h("img", { src: "icon.svg", alt: "" }), h("span", {}, "isrepo")),
-    link("library", "#/"), link("mine", "#/mine"), link("settings", "#/settings"));
+    link("library", "#/"), link("mine", "#/mine"), link("notes", "#/notes"), link("settings", "#/settings"));
 }
 
 let cameFrom = "library";
 async function go() {
-  const [, view = "", a, b] = location.hash.split("/");
+  const [, view = "", a, b, at] = location.hash.split("/");
   const name = { "": "library", w: "work", r: "reader" }[view] ?? view;
   open?.close();
   open = null;
   if ($("dialog").open) $("dialog").close();
   try {
     if (name === "mine") await mine();
+    if (name === "notes") await notes($("notes"), { state, save });
     if (name === "settings") settings($("settings"), a, { state, info, save, refresh });
     if (name === "work") await work(decodeURIComponent(a));
     if (name === "reader") {
       const id = decodeURIComponent(a);
       const edition = Number(b);
       const w = await call("work", { id, ui });
-      const start = state.recent.find((r) => r.id === id && r.edition === edition)?.at ?? 0;
+      const start = at !== undefined ? Number(at) : state.recent.find((r) => r.id === id && r.edition === edition)?.at ?? 0;
       open = reader($("reader"), { state, save, work: w, edition, start });
     }
   } catch (error) {
@@ -395,8 +399,10 @@ async function go() {
 
 addEventListener("hashchange", go);
 addEventListener("keydown", (event) => {
+  // A dialog closes by itself; the page under it stays.
+  if ($("dialog").open) return;
   if (open) return open.key(event);
-  if (event.key === "/" && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName) && !$("dialog").open) {
+  if (event.key === "/" && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement.tagName)) {
     event.preventDefault();
     const focus = () => document.querySelector(".search input").focus();
     if ($("library").hidden) {
@@ -404,7 +410,7 @@ addEventListener("keydown", (event) => {
       location.hash = "#/";
     } else focus();
   }
-  if (event.key === "Escape" && document.body.dataset.view === "work" && !$("dialog").open) history.back();
+  if (event.key === "Escape" && document.body.dataset.view === "work") history.back();
 });
 addEventListener("click", (event) => {
   const link = event.target.closest("a[href^='https://']");

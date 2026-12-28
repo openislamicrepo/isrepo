@@ -22,7 +22,7 @@ const FIRST_VISIT: Duration = Duration::from_secs(120);
 /// A browser opens connections ahead of need and may never use them.
 const PATIENCE: Duration = Duration::from_secs(20);
 const LONGEST_HEAD: u64 = 32 << 10;
-const LONGEST_BODY: u64 = 4 << 20;
+const LONGEST_BODY: u64 = 32 << 20;
 const POLICY: &str = "default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
     img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; \
     frame-ancestors 'none'";

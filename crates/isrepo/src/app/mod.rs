@@ -2,6 +2,7 @@
 //! browser that is already on the computer. The installers in `desktop/` use the same [`App`].
 
 mod net;
+pub mod notes;
 mod server;
 pub mod shortcut;
 mod text;
@@ -13,12 +14,16 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, RwLock};
 
-use isrepo_core::{export as write_text, Edition, ExportOptions, Filter, Format, Library, Sort, Work, Years};
+use isrepo_core::{
+    export as write_text, Cited, Edition, ExportOptions, Filter, Format, Library, Sort, Spot, Style, Work,
+    Years,
+};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 
 use net::Failure;
+use notes::{Note, Notes, Paper};
 pub use server::{serve, Window};
 use text::Text;
 
@@ -58,6 +63,7 @@ pub struct App {
     /// The last list of works, so the next page of it does not search again.
     list: Mutex<Option<(Query, Vec<&'static Work>)>>,
     downloads: Mutex<HashMap<String, Arc<AtomicBool>>>,
+    notes: Mutex<Notes>,
 }
 
 #[derive(Deserialize, Clone, PartialEq, Default)]
@@ -155,6 +161,40 @@ struct ExportArgs {
     options: Options,
 }
 
+/// Words that were marked in the open text.
+#[derive(Deserialize)]
+struct Marked {
+    at: usize,
+    from: usize,
+    to_at: usize,
+    to: usize,
+    color: u8,
+}
+
+#[derive(Deserialize)]
+struct CiteArgs {
+    id: String,
+    edition: usize,
+    style: Style,
+    ui: String,
+    #[serde(default)]
+    spot: Spot,
+    /// Today, where the reader is.
+    day: String,
+}
+
+#[derive(Deserialize)]
+struct NotesArgs {
+    format: String,
+    style: Style,
+    ui: String,
+    day: String,
+    /// The word for a bibliography.
+    list: String,
+    /// Only the notes on this work.
+    work: Option<String>,
+}
+
 fn read<T: DeserializeOwned>(args: Value) -> Answer<T> {
     serde_json::from_value(args).map_err(|_| FAILED)
 }
@@ -173,6 +213,7 @@ impl App {
         let library = Box::leak(Box::new(Library::open(home)?));
         Ok(App {
             library: RwLock::new(library),
+            notes: Mutex::new(Notes(state.with_file_name("notes.json"))),
             state,
             mobile,
             text: Mutex::default(),
@@ -243,6 +284,34 @@ impl App {
                 Ok(Value::Null)
             }
             "clear" => self.clear(),
+            "cite" => {
+                let args: CiteArgs = read(args)?;
+                give(self.cite(&args)?)
+            }
+            "notes" => {
+                let ui = word(&args, "ui")?;
+                let notes = self.notes()?.read().map_err(|_| FAILED)?;
+                let ids: HashSet<&str> = notes.iter().map(|n| n.work.as_str()).collect();
+                let works = ids.into_iter().filter_map(|id| self.library().work(id).ok());
+                let works: Vec<_> = works.map(|w| view::row(w, &ui)).collect();
+                let notes: Vec<_> = notes.iter().map(|n| notes::shown(self.library(), n)).collect();
+                Ok(json!({ "works": works, "notes": notes }))
+            }
+            "notes_here" => self.notes_here(),
+            "note_add" => self.add_note(read(args)?),
+            "note_change" => self.change_note(&word(&args, "note")?, &args),
+            "note_remove" => {
+                let id = word(&args, "note")?;
+                let file = self.notes()?;
+                let mut notes = file.read().map_err(|_| FAILED)?;
+                notes.retain(|n| n.id != id);
+                file.write(&notes).map(|()| Value::Null).map_err(|_| FAILED)
+            }
+            "notes_load" => {
+                let new: Vec<Value> = read(args["notes"].clone())?;
+                let new = new.into_iter().filter_map(|n| serde_json::from_value::<Note>(n).ok()).collect();
+                give(self.notes()?.merge(new).map_err(|_| FAILED)?)
+            }
             "folder" => {
                 let folder = self.library().home();
                 fs::create_dir_all(folder).map_err(|_| FAILED)?;
@@ -314,13 +383,93 @@ impl App {
     }
 
     fn save_state(&self, state: &Value) -> Answer<Value> {
-        let folder = self.state.parent().ok_or(FAILED)?;
-        let part = self.state.with_extension("part");
-        fs::create_dir_all(folder)
-            .and_then(|()| fs::write(&part, state.to_string()))
-            .and_then(|()| fs::rename(&part, &self.state))
-            .map(|()| Value::Null)
-            .map_err(|_| FAILED)
+        notes::replace(&self.state, state.to_string().as_bytes()).map(|()| Value::Null).map_err(|_| FAILED)
+    }
+
+    fn cite(&self, args: &CiteArgs) -> Answer<Value> {
+        let (work, edition) = self.edition(&args.id, args.edition)?;
+        let source = self.library().source(&edition.source_id);
+        let cited = Cited { work, edition, source, names: &args.ui };
+        let citation = cited.cite(args.style, &args.spot, args.day.parse().map_err(|_| FAILED)?);
+        Ok(json!({ "note": citation.note, "entry": citation.entry, "url": cited.url() }))
+    }
+
+    fn notes(&self) -> Answer<std::sync::MutexGuard<'_, Notes>> {
+        self.notes.lock().map_err(|_| FAILED)
+    }
+
+    /// The notes on the open text, at the places where their words are now.
+    fn notes_here(&self) -> Answer<Value> {
+        let text = self.current()?;
+        let (work, edition) = self.open_edition(&text)?;
+        let key = notes::edition_key(edition);
+        let mut here = self.notes()?.read().map_err(|_| FAILED)?;
+        here.retain_mut(|n| n.work == work.id && n.edition == key && n.settle(&text.blocks));
+        here.sort_by_key(|n| (n.at, n.from));
+        give(here)
+    }
+
+    fn open_edition(&self, text: &Text) -> Answer<(&'static Work, &'static Edition)> {
+        let (id, index) = text.key.rsplit_once('/').ok_or(FAILED)?;
+        self.edition(id, index.parse().map_err(|_| FAILED)?)
+    }
+
+    fn add_note(&self, marked: Marked) -> Answer<Value> {
+        let text = self.current()?;
+        let (work, edition) = self.open_edition(&text)?;
+        let Marked { at, from, to_at, to, color } = marked;
+        let quote = notes::quote(&text.blocks, (at, from), (to_at, to)).ok_or(FAILED)?;
+        let mut id = [0; 8];
+        getrandom::fill(&mut id).map_err(|_| FAILED)?;
+        let note = Note {
+            id: id.iter().map(|b| format!("{b:02x}")).collect(),
+            work: work.id.clone(),
+            edition: notes::edition_key(edition),
+            at,
+            from,
+            to_at,
+            to,
+            color,
+            quote,
+            note: String::new(),
+            spot: Spot::from(text.blocks.get(at).ok_or(FAILED)?),
+            time: notes::now(),
+        };
+        self.notes()?.merge(vec![note.clone()]).map_err(|_| FAILED)?;
+        give(note)
+    }
+
+    /// Changes what the page sends of a note: its color or its words.
+    fn change_note(&self, id: &str, args: &Value) -> Answer<Value> {
+        let file = self.notes()?;
+        let mut notes = file.read().map_err(|_| FAILED)?;
+        let note = notes.iter_mut().find(|n| n.id == id).ok_or(FAILED)?;
+        if let Some(color) = args["color"].as_u64() {
+            note.color = (color % 4) as u8;
+        }
+        if let Some(words) = args["words"].as_str() {
+            note.note = words.trim().to_owned();
+        }
+        note.time = notes::now();
+        let note = note.clone();
+        file.write(&notes).map_err(|_| FAILED)?;
+        give(note)
+    }
+
+    /// Notes with their citations, as a file.
+    fn write_notes(&self, args: &NotesArgs) -> Answer<(String, Vec<u8>)> {
+        let mut notes = self.notes()?.read().map_err(|_| FAILED)?;
+        notes.retain(|n| args.work.as_ref().is_none_or(|id| n.work == *id));
+        let paper = Paper {
+            library: self.library(),
+            // Records for programs cannot stand under a quotation.
+            style: if args.style.is_data() { Style::Chicago } else { args.style },
+            names: &args.ui,
+            day: args.day.parse().map_err(|_| FAILED)?,
+            list: &args.list,
+        };
+        let data = paper.write(&notes, &args.format).ok_or(FAILED)?;
+        Ok((format!("isrepo-notes.{}", args.format), data))
     }
 
     fn works(&self, WorksArgs { query, from, count, ui }: WorksArgs) -> Answer<Value> {
@@ -401,7 +550,18 @@ impl App {
         // The reader's own things, to keep or to take to another device.
         if args["backup"] == true {
             let state = fs::read(&self.state).map_err(|_| FAILED)?;
-            return Ok(("isrepo-backup.json".into(), state));
+            let mut state: Value = serde_json::from_slice(&state).map_err(|_| FAILED)?;
+            state["notes"] = give(self.notes()?.read().map_err(|_| FAILED)?)?;
+            return Ok(("isrepo-backup.json".into(), state.to_string().into_bytes()));
+        }
+        if args["notes"].is_object() {
+            return self.write_notes(&read(args["notes"].clone())?);
+        }
+        if args["cite"].is_object() {
+            let args: CiteArgs = read(args["cite"].clone())?;
+            let entry = self.cite(&args)?["entry"]["before"].as_str().ok_or(FAILED)?.to_owned();
+            let name = args.id.replace(|c: char| !c.is_ascii_alphanumeric(), "-");
+            return Ok((format!("{name}.{}", args.style.extension()), entry.into_bytes()));
         }
         let ExportArgs { id, edition, options } = read(args)?;
         let format: Format = options.format.parse().map_err(|_| FAILED)?;

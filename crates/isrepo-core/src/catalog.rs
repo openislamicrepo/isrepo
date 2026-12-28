@@ -94,6 +94,11 @@ impl Work {
         self.id.starts_with("oir-")
     }
 
+    /// The catalog gives the Quran an author and a year of death, as its form requires.
+    pub fn has_author(&self) -> bool {
+        !self.slug.ends_with("quran-mushaf")
+    }
+
     /// Title in the original language, if it is recorded.
     pub fn original_title(&self) -> Option<&str> {
         self.title.get(&self.original_language).map(String::as_str)

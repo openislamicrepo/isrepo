@@ -6,7 +6,7 @@ default-members = ["crates/isrepo-core", "crates/isrepo"]
 
 
 [workspace.package]
-version = "0.0.7"
+version = "0.0.8"
 edition = "2021"
 rust-version = "1.85"
 license = "MIT"
@@ -15,8 +15,8 @@ repository = "https://github.com/openislamicrepo/isrepo"
 homepage = "https://openislamicrepo.com"
 
 [workspace.dependencies]
-isrepo-core = { version = "0.0.7", path = "crates/isrepo-core" }
-isrepo = { version = "0.0.7", path = "crates/isrepo" }
+isrepo-core = { version = "0.0.8", path = "crates/isrepo-core" }
+isrepo = { version = "0.0.8", path = "crates/isrepo" }
 serde_json = { version = "1", features = ["preserve_order"] }
 
 [profile.release]

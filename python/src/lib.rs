@@ -2,7 +2,8 @@ use std::path::PathBuf;
 
 use isrepo::app::shortcut::{set_launcher, Launcher};
 use isrepo_core::{
-    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Work, Years,
+    default_home, export, Cited, Day, Edition, Error, ExportOptions, Filter, Format, Library, Result, Spot,
+    Style, Work, Years,
 };
 use pyo3::exceptions::{PyConnectionError, PyLookupError, PyOSError, PyValueError};
 use pyo3::prelude::*;
@@ -116,6 +117,29 @@ fn convert(
     .map_err(to_py)
 }
 
+/// The citation for the text and the entry for the bibliography.
+#[pyfunction]
+fn cite(
+    key: &str,
+    style: &str,
+    page: Option<&str>,
+    number: Option<String>,
+    names: &str,
+    edition: Option<usize>,
+    language: Option<&str>,
+) -> PyResult<(String, String)> {
+    let style: Style = style.parse().map_err(to_py)?;
+    let spot = match page {
+        Some(page) => page.parse().map_err(to_py)?,
+        None => Spot { label: number, ..Spot::default() },
+    };
+    let library = library()?;
+    let (work, edition) = choose(&library, key, edition, language).map_err(to_py)?;
+    let cited = Cited { work, edition, source: library.source(&edition.source_id), names };
+    let citation = cited.cite(style, &spot, Day::today());
+    Ok((citation.note.to_string(), citation.entry.to_string()))
+}
+
 #[pyfunction]
 fn update(py: Python<'_>) -> PyResult<(bool, String)> {
     let mut library = library()?;
@@ -132,5 +156,6 @@ fn _isrepo(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(sources, m)?)?;
     m.add_function(wrap_pyfunction!(fetch, m)?)?;
     m.add_function(wrap_pyfunction!(convert, m)?)?;
+    m.add_function(wrap_pyfunction!(cite, m)?)?;
     m.add_function(wrap_pyfunction!(update, m)?)
 }

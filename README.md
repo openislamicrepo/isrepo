@@ -14,7 +14,7 @@ Each gives you the same program under two names, `isr` and `isrepo`. Programs wi
 
 ## The app
 
-The same library in a window: shelves by century, reading, search inside a text, favourites and export, in twenty languages.
+The same library in a window: shelves by century, reading, search inside a text, highlights and notes, citations, favourites and export, in twenty languages.
 
 ```text
 isr app
@@ -37,7 +37,7 @@ isr app --shortcut         # on the desktop and in the menu of programs
 isr app --remove-shortcut
 ```
 
-Settings also has the paper, typeface, line spacing and width for reading, what is chosen when you export, the catalogue update, the texts on your computer, and a backup of your favourites and reading places.
+Settings also has the paper, typeface, line spacing and width for reading, what is chosen when you export, the catalogue update, the texts on your computer, and a backup of your favourites, notes and reading places.
 
 Prefer an installer? Every [release](https://github.com/openislamicrepo/isrepo/releases) has the app as a program of its own: `deb`, `rpm` and AppImage for Linux, a setup file for Windows, a `dmg` for macOS and an archive for FreeBSD. The Windows and macOS files are not signed by a paid certificate, so the system asks before it opens them the first time.
 
@@ -104,6 +104,27 @@ Other commands: `isr list`, `isr sources`, `isr update` for the latest catalog. 
 
 Conversion removes the markup of the source files and leaves the wording as it is. The Perseus dictionaries write Arabic in Latin letters; it is turned back into Arabic script. Page numbers are given only where the source file has them.
 
+Cite a work, or a page of it, in APA, Chicago, MLA or [İSNAD](https://www.isnadsistemi.org), or as BibTeX and RIS for Zotero and other reference managers:
+
+```text
+isr cite 23 --page 1/23
+isr cite 23 --style isnad --page 1/23
+isr cite 23 45 2700 --style bibtex -o sources.bib
+```
+
+`--number` takes the number of a hadith, or a verse as `2:255`, and `--names tr` gives Turkish spellings. Names stand as the catalog has them, and pages are those of the print behind the text: compare both with the print before you publish.
+
+## Notes
+
+Select words while reading in the app to highlight them in one of four colours or to write a note. The words can also be copied together with their citation. All notes stand on a page of their own, with a search, and are written out for word processors (`rtf`), as Markdown, as a table or as a file to load on another device. Each quotation has its citation, and the works stand at the end as a bibliography.
+
+```text
+isr notes
+isr notes 23 --style isnad --names tr -o notes.rtf
+```
+
+Notes are kept on your computer only, and are a part of the backup in Settings.
+
 ## Other repositories
 
 Open Islamic Repo always comes first. After it, `isr` knows 101 works in 349 editions from:
@@ -146,6 +167,9 @@ for work in isrepo.search("buhari"):
 
 early = isrepo.search(category="fiqh", died="-300", sort="oldest")
 
+source = isrepo.cite(23, "isnad", page="1/23")
+print(source["note"], source["entry"])
+
 text = isrepo.export(23, "txt", links=False)
 turkish = isrepo.export(23, "txt", language="tr")
 path = isrepo.fetch(23)
@@ -159,6 +183,7 @@ const isrepo = require("isrepo-js");
 const [work] = isrepo.search("buhari");
 const persian = isrepo.search("", { language: "fa", diedCe: "1000-1111" });
 const text = isrepo.exportText(work.id, "txt", { links: false });
+const { note } = isrepo.cite(work.id, "isnad", { page: "1/23" });
 ```
 
 ## Rust

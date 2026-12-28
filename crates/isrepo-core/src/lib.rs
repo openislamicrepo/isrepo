@@ -16,6 +16,7 @@
 #![warn(rust_2018_idioms)]
 
 mod catalog;
+mod cite;
 mod error;
 mod export;
 mod library;
@@ -27,8 +28,9 @@ mod tei;
 mod text;
 
 pub use catalog::{Edition, Relation, Source, Work};
+pub use cite::{Citation, Cited, Day, Line, Spot, Style};
 pub use error::Error;
-pub use export::{export, ExportOptions, Format};
+pub use export::{escape, export, ExportOptions, Format};
 pub use library::{default_home, Library};
 pub use readers::parse_files;
 pub use search::{fold, Filter, Sort, Years};

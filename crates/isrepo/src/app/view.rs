@@ -49,14 +49,9 @@ const SUBJECTS: [&str; 21] = [
     "grammar",
 ];
 
-/// The catalog gives the Quran an author and a year of death, as its form requires.
-fn is_mushaf(work: &Work) -> bool {
-    work.slug.ends_with("quran-mushaf")
-}
-
 pub fn subject(work: &Work) -> usize {
     // Filed under the sciences of the Quran, but opens its shelf.
-    if is_mushaf(work) {
+    if !work.has_author() {
         return 0;
     }
     SUBJECTS.iter().position(|s| *s == work.category).map_or(SUBJECTS.len() + 1, |place| place + 1)
@@ -91,7 +86,7 @@ pub fn row(work: &Work, language: &str) -> Row {
         author: author(work, language),
         original,
         original_language: work.original_language.clone(),
-        ah: work.author_death_hijri.filter(|_| !is_mushaf(work)),
+        ah: work.author_death_hijri.filter(|_| work.has_author()),
         ce: work.author_death_ce,
         category: work.category.clone(),
         languages: work.languages.clone(),
@@ -99,6 +94,10 @@ pub fn row(work: &Work, language: &str) -> Row {
         editions: work.sources.len(),
         size: work.sources.first().and_then(|e| e.size_bytes).unwrap_or_default(),
     }
+}
+
+pub fn title(work: &Work, language: &str) -> String {
+    titles(work, language).0
 }
 
 fn titles(work: &Work, language: &str) -> (String, Option<String>) {
@@ -115,8 +114,8 @@ fn titles(work: &Work, language: &str) -> (String, Option<String>) {
     (title, original)
 }
 
-fn author(work: &Work, language: &str) -> String {
-    if is_mushaf(work) {
+pub fn author(work: &Work, language: &str) -> String {
+    if !work.has_author() {
         return String::new();
     }
     let arabic = RTL.contains(&language).then(|| work.author.get("ar")).flatten();

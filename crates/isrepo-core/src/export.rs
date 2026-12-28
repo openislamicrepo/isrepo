@@ -206,7 +206,7 @@ fn md(out: &mut dyn Write, work: &Work, credit: &Credit<'_>, blocks: &[Block]) -
 }
 
 /// Escapes what Markdown would read as formatting.
-fn escape(text: &str) -> String {
+pub fn escape(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     for (i, c) in text.char_indices() {
         let special = matches!(c, '\\' | '`' | '*' | '_' | '<' | '>' | '[' | ']' | '|' | '~' | '&')

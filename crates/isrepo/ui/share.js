@@ -12,7 +12,7 @@ export const address = (work) => (ours(work) ? HOME + work.id : (work.editions_l
 const named = (work) => `${[work.title, work.author].filter(Boolean).join(t.comma)}\n${address(work)}`;
 
 /** `from` is the button in a dialog, which covers the usual message and so says it itself. */
-async function copy(text, from) {
+export async function copy(text, from) {
   try {
     await navigator.clipboard.writeText(text);
   } catch {

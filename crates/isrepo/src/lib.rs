@@ -9,7 +9,8 @@ use std::path::{Path, PathBuf};
 
 use clap::{Args, Parser, Subcommand};
 use isrepo_core::{
-    default_home, export, Edition, Error, ExportOptions, Filter, Format, Library, Result, Sort, Work, Years,
+    default_home, export, Cited, Day, Edition, Error, ExportOptions, Filter, Format, Library, Result, Sort,
+    Spot, Style, Work, Years,
 };
 use serde_json::{json, Value};
 
@@ -79,6 +80,54 @@ enum Command {
         #[arg(long)]
         pages: bool,
     },
+    /// Cite works in APA, Chicago, MLA or İSNAD, or for Zotero and the like as BibTeX or RIS
+    #[command(after_help = CITATIONS)]
+    Cite {
+        /// Work ID (oir-000023, 23 or hadith-api:bukhari), slug or upstream ID. Several at once
+        #[arg(required = true)]
+        works: Vec<String>,
+        /// apa, chicago, mla, isnad, bibtex or ris [default: the first four]
+        #[arg(short, long)]
+        style: Option<Style>,
+        /// Printed page, 23 or 1/23 for a page of a volume
+        #[arg(short, long)]
+        page: Option<Spot>,
+        /// Number of a hadith, or surah and verse as 2:255
+        #[arg(short, long, conflicts_with = "page")]
+        number: Option<String>,
+        /// Language of the names: tr, or ar for Arabic script [default: Latin letters]
+        #[arg(long, value_name = "LANGUAGE", default_value = "en", hide_default_value = true)]
+        names: String,
+        /// Edition number, as listed by `isr show`
+        #[arg(short, long)]
+        edition: Option<usize>,
+        /// File to write
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Replace an existing file
+        #[arg(long)]
+        force: bool,
+    },
+    /// Write out the highlights and notes made in the app, each with its citation
+    Notes {
+        /// Only the notes on this work
+        work: Option<String>,
+        /// txt, md, rtf for word processors, csv or json. Taken from --output if left out
+        #[arg(short, long)]
+        format: Option<String>,
+        /// apa, chicago, mla or isnad
+        #[arg(short, long, default_value = "chicago")]
+        style: Style,
+        /// Language of the names: tr, or ar for Arabic script [default: Latin letters]
+        #[arg(long, value_name = "LANGUAGE", default_value = "en", hide_default_value = true)]
+        names: String,
+        /// File to write [default: standard output]
+        #[arg(short, long)]
+        output: Option<PathBuf>,
+        /// Replace an existing file
+        #[arg(long)]
+        force: bool,
+    },
     /// List the archives the catalog draws on
     Sources,
     /// Download the latest catalog
@@ -106,6 +155,15 @@ enum Command {
         from_shortcut: bool,
     },
 }
+
+const CITATIONS: &str = "Examples:
+  isr cite 23
+  isr cite 23 --style isnad --page 1/23
+  isr cite 23 --style apa --number 52
+  isr cite 23 45 2700 --style bibtex -o sources.bib
+
+Names stand as the catalog has them, and page numbers are those of the print behind the text.
+Compare both with the print before you publish.";
 
 /// Any of these is enough for a search without words.
 const FILTERS: [&str; 11] = [
@@ -288,6 +346,45 @@ fn shortcuts(add: bool, json: bool) -> Result<()> {
     Ok(())
 }
 
+/// Writes out what the reader marked in the app.
+fn notes(
+    work: Option<String>,
+    format: Option<String>,
+    style: Style,
+    names: &str,
+    output: Option<PathBuf>,
+    force: bool,
+    json: bool,
+) -> Result<()> {
+    let unreadable = || Error::Invalid("the file with the notes could not be read".into());
+    let named = output.as_ref().and_then(|p| p.extension()?.to_str().map(str::to_lowercase));
+    let format = format.or(named).unwrap_or_else(|| if json { "json" } else { "txt" }.into());
+    if !["txt", "md", "rtf", "csv", "json"].contains(&format.as_str()) {
+        return Err(Error::Invalid(format!("unknown format \"{format}\"; use txt, md, rtf, csv or json")));
+    }
+    let work = work.map(|key| Ok(Library::open(default_home())?.work(&key)?.id.clone())).transpose();
+    let work: Option<String> = work.map_err(|e: Error| e)?;
+    let app = app::App::of_this_computer()?;
+    let notes = app.call("notes", json!({"ui": names}), &|_| ()).map_err(|_| unreadable())?;
+    let mut notes = notes["notes"].as_array().into_iter().flatten();
+    if !notes.any(|n| work.as_ref().is_none_or(|id| n["work"] == **id)) {
+        return Err(Error::NotFound("there are no notes; mark words while reading in isr app".into()));
+    }
+    let Day { year, month, day } = Day::today();
+    let args = json!({"notes": {
+        "format": format, "style": style, "ui": names, "list": "Bibliography", "work": work,
+        "day": format!("{year}-{month:02}-{day:02}"),
+    }});
+    let (name, data) = app.export(args, &|_| ()).map_err(|_| unreadable())?;
+    let target = output.map(|o| target(Some(o), name, force)).transpose()?.flatten();
+    let mut out = io::stdout().lock();
+    write_target(&mut out, target.as_deref(), &data)?;
+    match target {
+        Some(path) => report(&mut out, Some(&path), json),
+        None => Ok(()),
+    }
+}
+
 /// Closes the console that Windows opens for a program started by a shortcut.
 #[cfg(windows)]
 fn leave_terminal() {
@@ -318,6 +415,9 @@ fn execute(cli: Cli) -> Result<()> {
             _ => app::Window::Own,
         };
         return Ok(app::serve(app::App::of_this_computer()?, port, window)?);
+    }
+    if let Command::Notes { work, format, style, names, output, force } = cli.command {
+        return notes(work, format, style, &names, output, force, cli.json);
     }
     let mut library = Library::open(default_home())?;
     let mut out = BufWriter::new(io::stdout().lock());
@@ -408,6 +508,49 @@ fn execute(cli: Cli) -> Result<()> {
             write_target(out, target.as_deref(), &data)?;
             report(out, target.as_deref(), cli.json)?;
         }
+        Command::Cite { works, style, page, number, names, edition, output, force } => {
+            let spot = page.unwrap_or(Spot { label: number, ..Spot::default() });
+            let styles = style.map_or(Style::ALL[..4].to_vec(), |s| vec![s]);
+            let mut text = String::new();
+            let mut all = Vec::new();
+            for key in &works {
+                let work = library.work(key)?;
+                let edition = match (edition, library.named_edition(work, key)) {
+                    (None, Some(named)) => named,
+                    _ => library.edition(work, edition)?,
+                };
+                let cited =
+                    Cited { work, edition, source: library.source(&edition.source_id), names: &names };
+                for style in &styles {
+                    let citation = cited.cite(*style, &spot, Day::today());
+                    let (note, entry) = (citation.note.to_string(), citation.entry.to_string());
+                    if cli.json {
+                        all.push(json!({"id": work.id, "style": style, "note": note, "entry": entry}));
+                    } else if style.is_data() {
+                        text += &entry;
+                        text.push('\n');
+                    } else {
+                        if styles.len() > 1 {
+                            text += &format!("{}\n", style.name());
+                        }
+                        if !spot.is_empty() {
+                            text += &format!("{note}\n");
+                        }
+                        text += &format!("{entry}\n\n");
+                    }
+                }
+            }
+            if cli.json {
+                text = serde_json::to_string_pretty(&all)?;
+            }
+            let target =
+                output.map(|o| target(Some(o), "citations.txt".into(), force)).transpose()?.flatten();
+            write_target(out, target.as_deref(), (text.trim_end().to_owned() + "\n").as_bytes())?;
+            if let Some(path) = target {
+                report(out, Some(&path), false)?;
+            }
+        }
+        Command::Notes { .. } => unreachable!("handled above"),
         Command::Sources => {
             if cli.json {
                 print_json(out, &serde_json::to_value(library.sources())?)?;

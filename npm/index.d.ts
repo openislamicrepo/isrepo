@@ -76,6 +76,20 @@ export function exportText(
   format: "txt" | "md" | "json" | "csv",
   options?: { edition?: number; language?: string; links?: boolean; ids?: boolean; pages?: boolean },
 ): string;
+/** A citation: `note` for the text or a footnote, `entry` for the bibliography. BibTeX and RIS have only an entry. */
+export function cite(
+  key: string | number,
+  style?: "apa" | "chicago" | "mla" | "isnad" | "bibtex" | "ris",
+  options?: {
+    /** 23, or "1/23" for a page of a volume. */
+    page?: number | string;
+    /** Number of a hadith, or surah and verse as "2:255". */
+    number?: number | string;
+    /** Language of the names: "tr", or "ar" for Arabic script. */
+    names?: string;
+    edition?: number;
+  },
+): { note: string; entry: string };
 /** Download the latest catalog. */
 export function update(): { updated: boolean; version: string };
 /** Path of the isr program for this computer. */

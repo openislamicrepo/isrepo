@@ -11,7 +11,7 @@ from typing import Any
 from . import _isrepo
 from ._isrepo import __version__
 
-__all__ = ["search", "work", "sources", "fetch", "export", "update", "app", "__version__"]
+__all__ = ["search", "work", "sources", "fetch", "export", "cite", "update", "app", "__version__"]
 
 
 def search(
@@ -78,6 +78,27 @@ def export(
 ) -> str:
     """Convert a text to "txt", "md", "json" or "csv" and return the result."""
     return _isrepo.convert(str(key), format, edition, language, links, ids, pages)
+
+
+def cite(
+    key: str | int,
+    style: str = "apa",
+    *,
+    page: str | int | None = None,
+    number: str | int | None = None,
+    names: str = "en",
+    edition: int | None = None,
+    language: str | None = None,
+) -> dict[str, str]:
+    """A citation: "note" for the text or a footnote, "entry" for the bibliography.
+
+    `style` is "apa", "chicago", "mla", "isnad", "bibtex" or "ris"; the last two have only an entry.
+    `page` is 23 or "1/23" for a page of a volume, `number` that of a hadith, or "2:255" for a verse.
+    `names` is "tr" for Turkish spellings and "ar" for Arabic script.
+    """
+    place = [None if p is None else str(p) for p in (page, number)]
+    note, entry = _isrepo.cite(str(key), style, *place, names, edition, language)
+    return {"note": note, "entry": entry}
 
 
 def update() -> tuple[bool, str]:
