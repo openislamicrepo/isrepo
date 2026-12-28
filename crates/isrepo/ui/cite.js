@@ -1,5 +1,5 @@
 // Citations of a work or of a place in it, ready to copy.
-import { h, button, call, t, ui, icon, languageName, report, toast } from "./lib.js";
+import { h, button, call, t, ui, icon, editionName, plainNote, report, toast } from "./lib.js";
 import { save as saveFile } from "./bridge.js";
 import { address, copy, sharing } from "./share.js";
 
@@ -78,7 +78,7 @@ export function citing(work, edition, { state, save, spot = {} }) {
   } }));
   const where = h("div.spot", { hidden: DATA.includes(styleOf(state)) }, field("volume", c.vol), field("page", t.page));
   const editions = [...work.editions_list].sort((a, b) => a.index - b.index);
-  const name = (e) => `${languageName(e.language)}, ${e.upstream ?? e.source_name}`;
+  const name = (e) => [editionName(e, editions), e.note && plainNote(e.note)].filter(Boolean).join(t.comma);
   dialog.replaceChildren(h("form.wide", { method: "dialog" },
     h("h2", {}, c.cite), h("p", { dir: "auto" }, [work.title, work.author].filter(Boolean).join(t.comma)),
     editions.length > 1 ? h("label.field", {}, h("span", {}, t.editions), h("select", { onchange: (e) => { edition = Number(e.target.value); draw(); } }, editions.map((e) => h("option", { value: e.index, selected: e.index === edition }, name(e))))) : null,

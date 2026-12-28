@@ -1,6 +1,6 @@
 {
   "name": "isrepo-js",
-  "version": "0.0.8",
+  "version": "0.0.9",
   "description": "Search, read, download and convert Islamic scholarly works: library, command line and desktop app",
   "keywords": ["islamic", "arabic", "openiti", "corpus", "cli"],
   "homepage": "https://openislamicrepo.com",

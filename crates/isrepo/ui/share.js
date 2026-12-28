@@ -47,6 +47,7 @@ export function lasting(work, place) {
   return h(`div.lasting.${place}`, {},
     h("span", {}, ours(work) ? t.share.link : t.src),
     h("a", { href: url, dir: "ltr" }, url.replace(/^https:\/\/(www\.)?/, "")),
+    button("open", t.share.open, () => Promise.resolve(visit(url)).catch(report)),
     button("copy", t.share.copy, () => copy(url)),
     button("share", t.share.share, () => sharing(work)));
 }
@@ -70,6 +71,7 @@ export function sharing(work) {
     h("p", { dir: "auto" }, work.title),
     h("div.address", { dir: "ltr" }, url),
     h("div.ways", { "aria-live": "polite" },
+      way(t.share.open, send(url), "open"),
       way(t.share.copy, (e) => copy(url, e.currentTarget), "copy"),
       way(t.share.named, (e) => copy(text, e.currentTarget), "copy"),
       way("WhatsApp", send(`https://wa.me/?text=${encodeURIComponent(text)}`)),

@@ -1,5 +1,5 @@
 import { save as saveText, visit } from "./bridge.js";
-import { h, button, icon, call, t, ui, speak, MENU, SCALES, GROUPS, category, century, died, groupOf, inLanguage, languageName, megabytes, number, report, toast } from "./lib.js";
+import { h, button, icon, call, t, ui, speak, MENU, SCALES, GROUPS, category, century, died, editionName, plainNote, groupOf, inLanguage, languageName, megabytes, number, report, toast } from "./lib.js";
 import { cover, row, spine } from "./books.js";
 import { reader } from "./reader.js";
 import { lasting } from "./share.js";
@@ -19,7 +19,7 @@ let detailed = false;
 
 /** What the detailed search adds to a query. */
 function plainSearch() {
-  return { title: null, author: null, imprint: null, ce: false, from: null, to: null, corrected: false, saved: false, sort: null };
+  return { oir: null, title: null, author: null, imprint: null, ce: false, from: null, to: null, corrected: false, saved: false, sort: null };
 }
 let open = null;
 
@@ -69,8 +69,12 @@ function library() {
   return fill();
 }
 
+const others = () => [...info.sources].sort((a, b) => a.name.localeCompare(b.name));
 const usual = () => (state.others ? null : "oir");
 const refined = () => query.source !== usual() || Object.entries(plainSearch()).some(([key, value]) => key !== "ce" && query[key] !== value);
+
+/** An ID names one work, so nothing else counts beside it. */
+const asked = () => (query.oir ? { text: `oir-${query.oir}` } : query);
 
 /** The fields of the detailed search. Every change searches at once. */
 function detail() {
@@ -85,16 +89,20 @@ function detail() {
   const choose = (label, value, options, onchange) => h("label.field", {}, h("span", {}, label),
     h("select", { onchange: (e) => { onchange(e.target.value || null); fill(); } }, options.map(([id, name]) => h("option", { value: id, selected: id === (value ?? "") }, name))));
   const tick = (key, label) => h("label.tick", {}, h("input", { type: "checkbox", checked: query[key], onchange: (e) => { query[key] = e.target.checked; fill(); } }), h("span", {}, label));
+  const id = h("label.field", {}, h("span", {}, "OIR ID"),
+    h("input", { type: "text", inputmode: "numeric", dir: "ltr", autocomplete: "off", placeholder: "oir-000011", value: query.oir ? `oir-${query.oir}` : "",
+      oninput: (e) => { query.oir = digits(e.target.value).slice(0, 6) || null; later(); } }));
   const calendar = h("div.segments", { role: "group", "aria-label": a.died }, [[false, a.ah], [true, a.ce]].map(([ce, name]) =>
     h("button", { type: "button", "aria-pressed": String(query.ce === ce), onclick: (e) => {
       query.ce = ce;
       for (const b of calendar.children) b.setAttribute("aria-pressed", String(b === e.currentTarget));
       if (query.from !== null || query.to !== null) fill();
     } }, name)));
-  const sources = [["", a.sources], ["oir", "Open Islamic Repo"], ...info.sources.map((s) => [s.id, s.name])];
+  const sources = [["", a.sources], ["oir", "Open Islamic Repo"], ...others().map((s) => [s.id, s.name])];
   return h("section.detailed", { id: "detail", "aria-label": a.open },
-    text("title", a.title), text("author", a.author), text("imprint", a.imprint, a.imprint_ph),
+    id, text("title", a.title), text("author", a.author),
     h("fieldset.years", {}, h("legend", {}, a.died), calendar, year("from", a.from), year("to", a.to)),
+    text("imprint", a.imprint, a.imprint_ph),
     choose(t.src, query.source, sources, (v) => { query.source = v; }),
     choose(a.sort, query.sort, [["", a.best], ["oldest", a.oldest], ["newest", a.newest], ["title", a.title], ["author", a.author], ["longest", a.longest]], (v) => { query.sort = v; }),
     h("div.ticks", {}, tick("corrected", a.corrected), tick("saved", a.saved)),
@@ -106,6 +114,7 @@ function chosen() {
   const a = t.adv;
   const chip = (label, drop) => h("button.chip", { type: "button", onclick: () => { drop(); library(); } }, h("bdi", {}, label), icon("close"));
   const chips = [["title", a.title], ["author", a.author], ["imprint", a.imprint]].filter(([key]) => query[key]).map(([key, name]) => chip(`${name}: ${query[key]}`, () => { query[key] = null; }));
+  if (query.oir) chips.push(chip(`OIR ID: oir-${query.oir.padStart(6, "0")}`, () => { query.oir = null; }));
   if (query.source !== usual()) chips.push(chip(query.source === "oir" ? "Open Islamic Repo" : info.sources.find((s) => s.id === query.source)?.name ?? a.sources, () => { query.source = usual(); }));
   if (query.from !== null || query.to !== null) chips.push(chip(`${query.ce ? a.ce : a.ah} ${query.from ?? "…"} – ${query.to ?? "…"}`, () => { query.from = null; query.to = null; }));
   if (query.corrected) chips.push(chip(a.corrected, () => { query.corrected = false; }));
@@ -178,7 +187,7 @@ function shelf(title, total, load, c) {
 }
 
 async function list(turn) {
-  const load = (from) => call("works", { query, from, count: PER_LIST, ui });
+  const load = (from) => call("works", { query: asked(), from, count: PER_LIST, ui });
   const head = await load(0);
   if (turn !== listed) return [];
   if (!head.total) return [h("p.count", {}, chosen()), h("p.empty", {}, t.none)];
@@ -211,7 +220,8 @@ async function list(turn) {
 
 async function recent(count) {
   const ids = [...new Set(state.recent.map((r) => r.id))].slice(0, count);
-  const works = await call("rows", { ids, ui });
+  // A newer catalogue may have fewer editions of a work.
+  const works = (await call("rows", { ids, ui })).filter((w) => state.recent.find((r) => r.id === w.id).edition < w.editions);
   if (!works.length) return null;
   const card = (work) => {
     const read = state.recent.find((r) => r.id === work.id);
@@ -252,7 +262,7 @@ async function work(id) {
   } }, icon("star"), h("span", {}, favourite() ? t.fav_del : t.fav_add));
 
   const languages = [...new Set(editions.map((e) => e.language))];
-  const table = h("div.editions", {}, editions.map((e) => edition(w, e)));
+  const table = h("div.editions", {}, editions.map((e) => edition(w, e, editionName(e, editions))));
   const filter = languages.length > 6 ? h("label.choose", {}, h("span", {}, t.language), h("select", { onchange: (e) => {
     for (const line of table.children) line.hidden = e.target.value !== "" && line.dataset.language !== e.target.value;
   } }, h("option", { value: "" }, t.all_lang), languages.map((l) => [l, languageName(l)]).sort((a, b) => a[1].localeCompare(b[1], ui)).map(([l, n]) => h("option", { value: l }, n)))) : null;
@@ -273,13 +283,13 @@ async function work(id) {
           editions.length ? h("button.plain", { type: "button", onclick: () => citing(w, (best ?? editions[0]).index, { state, save }) }, icon("cite"), h("span", {}, t.cite.cite)) : null))),
     lasting(w, "below"),
     h("div.body", {},
-      w.copies.length ? h("section", {}, h("h2", {}, t.same), h("div.rows", {}, w.copies.map((c) => row(c, info.sources.find((s) => s.id === (c.ours ? "openiti" : c.id.split(":")[0]))?.name)))) : null,
+      w.copies.length ? h("section", {}, h("h2", {}, t.same), h("div.rows", {}, w.copies.map((c) => row(c, c.ours ? "Open Islamic Repo" : info.sources.find((s) => s.id === c.id.split(":")[0])?.name)))) : null,
       h("section", {}, h("header.line", {}, h("h2", {}, t.editions), filter), table),
       w.related.length ? h("section", {}, h("h2", {}, t.related), h("div.rows", {}, w.related.map((r) => row(r.work, (r.incoming ? t.r_by : t.r_to)[r.kind])))) : null));
   section.scrollTop = 0;
 }
 
-function edition(w, e) {
+function edition(w, e, name) {
   const act = h("div.act");
   const draw = () => act.replaceChildren(
     e.readable ? h("a.plain", { href: `#/r/${w.id}/${e.index}` }, t.read) : "",
@@ -308,10 +318,11 @@ function edition(w, e) {
   draw();
   return h("div.edition", { "data-language": e.language },
     h("div", {},
-      h("strong", {}, languageName(e.language), h("small", {}, megabytes(e.size))),
-      e.note ? h("p", { dir: "auto" }, e.note.replace(/https?:\/\/\S+\s*\|?\s*/g, "")) : null,
+      h("strong", {}, name, h("small", {}, megabytes(e.size))),
+      e.note ? h("p", { dir: "auto" }, plainNote(e.note)) : null,
       e.ocr ? h("p.warn", {}, t.ocr) : null,
-      h("p.from", {}, e.url ? h("a", { href: e.url }, e.source_name) : e.source_name, h("span", { dir: "ltr" }, e.upstream), h("span", {}, e.license))),
+      h("details.from", {}, h("summary", {}, t.src),
+        h("p", {}, e.url ? h("a", { href: e.url }, e.source_name) : e.source_name, h("span", { dir: "ltr" }, e.upstream), h("span", {}, e.license)))),
     act);
 }
 

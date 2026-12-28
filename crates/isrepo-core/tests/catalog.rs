@@ -117,11 +117,13 @@ fn puts_our_works_first_and_finds_copies_elsewhere() {
     let only =
         |source: &str| library.search("", &Filter { source: Some(source.into()), ..Filter::default() });
     assert_eq!(only("oir").len(), library.works().len());
-    assert!(only("hadith-api").iter().all(|w| w.id.starts_with("hadith-api:")));
+    assert!(only("hadith-api").iter().all(|w| w.is_ours() || w.id.starts_with("hadith-api:")));
 
     let bukhari = library.work("23").unwrap();
     let copies: Vec<_> = library.copies(bukhari).iter().map(|w| w.id.as_str()).collect();
-    assert_eq!(copies, ["hadith-api:bukhari", "open-hadith-data:bukhari"]);
+    assert_eq!(copies, ["hadith-api:bukhari"]);
+    // Open Islamic Repo holds all of its texts by now.
+    assert_eq!(library.work("open-hadith-data:bukhari").unwrap().id, bukhari.id);
     let back = library.copies(library.work("hadith-api:bukhari").unwrap());
     assert_eq!(back[0].id, bukhari.id);
 

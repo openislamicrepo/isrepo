@@ -472,7 +472,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "isrepo"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "clap",
  "dirs",
@@ -488,7 +488,7 @@ dependencies = [
 
 [[package]]
 name = "isrepo-core"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "csv",
  "dirs",
@@ -504,7 +504,7 @@ dependencies = [
 
 [[package]]
 name = "isrepo-python"
-version = "0.0.8"
+version = "0.0.9"
 dependencies = [
  "isrepo",
  "isrepo-core",

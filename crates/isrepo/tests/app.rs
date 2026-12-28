@@ -54,7 +54,7 @@ fn answers_only_its_own_page() {
     let (code, page) = app.ask("GET", "/", &host, "", "");
     assert!(code == 200 && page.contains("app.js") && page.contains("default-src 'none'"), "{page}");
     let (code, boot) = app.ask("POST", "/call/boot", &host, &key, "{}");
-    assert!(code == 200 && boot.contains("\"works\":7587"), "{boot}");
+    assert!(code == 200 && boot.contains("\"works\":7593"), "{boot}");
     // Without the key, with another name for this address, and outside the page's folder.
     assert_eq!(app.ask("POST", "/call/boot", &host, "guess", "{}").0, 403);
     assert_eq!(app.ask("GET", "/", "example.com", &key, "").0, 403);

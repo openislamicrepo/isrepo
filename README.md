@@ -1,6 +1,6 @@
 # isrepo
 
-Search, download and convert Islamic scholarly works from the [Open Islamic Repo](https://github.com/openislamicrepo/openislamicrepo): 7,587 hadith, tafsir, fiqh, history and literature works in 12,090 editions. What it does not have, such as translations, is found in seven other open repositories. The catalog is built in, so search works offline.
+Search, download and convert Islamic scholarly works from the [Open Islamic Repo](https://github.com/openislamicrepo/openislamicrepo): 7,593 hadith, tafsir, fiqh, history and literature works in 12,303 editions, brought together from many archives. What it does not have yet is found in other open repositories. The catalog is built in, so search works offline.
 
 ## Install
 

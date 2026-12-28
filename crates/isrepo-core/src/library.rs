@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::fs;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -12,7 +12,7 @@ use crate::search::{fold, search, Keys};
 use crate::{parse_files, Block, Edition, Error, Filter, Result, Source, Work};
 
 /// Version of the catalog built into this release.
-const BUILT_IN: &str = "0.0.2";
+const BUILT_IN: &str = "0.0.4";
 const RAW: &str = "https://raw.githubusercontent.com/openislamicrepo/openislamicrepo/main";
 #[cfg(feature = "net")]
 const RELEASES: &str = "https://github.com/openislamicrepo/openislamicrepo/releases/download";
@@ -37,6 +37,8 @@ pub struct Library {
     works: Vec<Work>,
     elsewhere: Vec<Work>,
     sources: Vec<Source>,
+    /// Works that had a place elsewhere until Open Islamic Repo took in all of their texts.
+    moved: HashMap<String, String>,
     /// Search keys of `works` and `elsewhere`, made at the first search.
     keys: OnceLock<[Vec<Keys>; 2]>,
 }
@@ -74,13 +76,17 @@ impl Library {
     fn from_json(home: PathBuf, version: &str, index: &[u8], sources: &[u8]) -> Result<Library> {
         let other: Elsewhere = serde_json::from_slice(&unpack(include_bytes!("../data/elsewhere.json.gz"))?)?;
         let mut sources: Vec<Source> = serde_json::from_slice(sources)?;
-        sources.extend(other.sources);
+        let known: HashSet<String> = sources.iter().map(|s| s.id.clone()).collect();
+        sources.extend(other.sources.into_iter().filter(|s| !known.contains(&s.id)));
+        let works: Vec<Work> = serde_json::from_slice(index)?;
+        let (elsewhere, moved) = not_ours(&works, other.works);
         Ok(Library {
             home,
             version: version.to_owned(),
-            works: serde_json::from_slice(index)?,
-            elsewhere: other.works,
+            works,
+            elsewhere,
             sources,
+            moved,
             keys: OnceLock::new(),
         })
     }
@@ -161,7 +167,7 @@ impl Library {
         let id = key.to_lowercase();
         let id = match fold(id.strip_prefix("oir-").unwrap_or(&id)).parse::<u32>() {
             Ok(number) => format!("oir-{number:06}"),
-            Err(_) => id,
+            Err(_) => self.moved.get(&id).cloned().unwrap_or(id),
         };
         self.all()
             .find(|w| {
@@ -371,6 +377,25 @@ fn split(mut data: &[u8]) -> Vec<&[u8]> {
 
 fn sha256(data: &[u8]) -> String {
     Sha256::digest(data).iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// Leaves out what Open Islamic Repo holds itself by now, so that nothing is listed twice.
+fn not_ours(works: &[Work], other: Vec<Work>) -> (Vec<Work>, HashMap<String, String>) {
+    let ours: HashSet<&String> =
+        works.iter().flat_map(|w| &w.sources).filter_map(|e| e.checksum_sha256.as_ref()).collect();
+    let mut left = Vec::new();
+    let mut moved = HashMap::new();
+    for mut work in other {
+        work.sources.retain(|e| !e.checksum_sha256.as_ref().is_some_and(|sum| ours.contains(sum)));
+        if work.sources.is_empty() {
+            let own = work.relations.iter().find(|r| r.kind == "same_as");
+            moved.extend(own.map(|r| (work.id.clone(), r.target.clone())));
+        } else {
+            work.languages.retain(|l| work.sources.iter().any(|e| e.language == *l));
+            left.push(work);
+        }
+    }
+    (left, moved)
 }
 
 fn parts(version: &str) -> Option<[u32; 3]> {

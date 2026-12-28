@@ -35,6 +35,7 @@ const PATHS = {
   out: "M12 15V4M7.500 8 12 3.500 16.500 8M5 13v7h14v-7",
   copy: "M9 8.500h11v12H9zM15.500 8.500v-5h-11v12H9",
   share: "M15.700 7.300 8.300 10.900M8.300 13.100l7.400 3.600M18 8.500a2.600 2.600 0 1 0 0-5.200 2.600 2.600 0 0 0 0 5.200zM6 14.600a2.600 2.600 0 1 0 0-5.200 2.600 2.600 0 0 0 0 5.200zM18 20.700a2.600 2.600 0 1 0 0-5.200 2.600 2.600 0 0 0 0 5.200z",
+  open: "M13.500 4H20v6.500M20 4l-9.500 9.500M17.500 13.500V20H4V6.500h6.500",
   cite: "M4.500 6h6v6.500c0 3-1.500 5-4.500 5.500M13.500 6h6v6.500c0 3-1.500 5-4.500 5.500",
   notes: "M14.500 4.500l5 5L9 20H4v-5zM12 7l5 5",
   before: "M6 15l6-6 6 6",
@@ -163,3 +164,10 @@ export function marked(text, query) {
   const hit = (word) => words.some((w) => (w.length < 4 ? word === w || (word.length === w.length + 1 && /^[وفبلك]/.test(word) && word.endsWith(w)) : word.includes(w)));
   return text.split(/([\s\p{P}]+)/u).map((word, i) => (i % 2 === 0 && word && hit(plain(word)) ? h("mark", {}, word) : word));
 }
+
+/** The language of an edition, with its number if there are others in it. */
+export const editionName = (edition, all) => (all.filter((e) => e.language === edition.language).length > 1
+  ? `${languageName(edition.language)} (${edition.index + 1})` : languageName(edition.language));
+
+/** What the catalogue says about an edition, without addresses. */
+export const plainNote = (note) => note.replace(/https?:\/\/\S+\s*\|?\s*/g, "");

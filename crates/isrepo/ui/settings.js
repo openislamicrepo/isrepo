@@ -155,7 +155,7 @@ export function settings(section, topic, { state, info, save, refresh }) {
         }
         file.value = "";
       } });
-      const catalog = line(s.catalog, `${info.catalog} (${number(info.works)})`, act(s.cat_check, async () => {
+      const catalog = line(s.catalog, `Open Islamic Repo ${info.catalog} (${number(info.works)})`, act(s.cat_check, async () => {
         const { updated, version } = await call("update");
         toast(updated ? s.cat_new.replace("{v}", version) : s.cat_same);
         if (updated) { await refresh("catalog"); again(); }
@@ -197,7 +197,7 @@ export function settings(section, topic, { state, info, save, refresh }) {
     about: () => [
       h("div.mark", {}, h("img", { src: "icon.svg", alt: "", width: 72, height: 72 }), h("div", {}, h("strong", {}, "isrepo ", h("small", {}, info.version)), h("a", { href: "https://openislamicrepo.com" }, "openislamicrepo.com"), h("a", { href: "https://github.com/openislamicrepo/isrepo" }, "GitHub"))),
       ...t.about.map((p) => h("p", {}, p)), h("p", {}, t.lic),
-      h("div.group.sources", {}, info.sources.map((x) => h("div.line-set", {}, h("div", {}, h("a", { href: x.url }, x.name), x.license ? h("p", {}, x.license) : null), h("span", {}, number(x.editions))))),
+      h("details.archives", {}, h("summary", {}, t.archives), h("div.group.sources", {}, [...info.sources].sort((a, b) => a.name.localeCompare(b.name)).map((x) => h("div.line-set", {}, h("div", {}, h("a", { href: x.url }, x.name), x.license ? h("p", {}, x.license) : null), h("span", {}, number(x.editions)))))),
       h("p.dua", {}, t.dua),
     ],
   };

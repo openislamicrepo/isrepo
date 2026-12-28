@@ -247,7 +247,7 @@ impl App {
             }
             "rows" => {
                 let (ids, ui): (Vec<String>, _) = (read(args["ids"].clone())?, word(&args, "ui")?);
-                let works = ids.iter().filter_map(|id| self.library().work(id).ok());
+                let works = ids.iter().filter_map(|id| self.library().work(id).ok().filter(|w| w.id == *id));
                 give(works.map(|w| view::row(w, &ui)).collect::<Vec<_>>())
             }
             "keep" => {
