@@ -1,6 +1,6 @@
 # isrepo
 
-Search, download and convert Islamic scholarly works from the [Open Islamic Repo](https://github.com/openislamicrepo/openislamicrepo): 7,593 hadith, tafsir, fiqh, history and literature works in 12,303 editions, brought together from many archives. What it does not have yet is found in other open repositories. The catalog is built in, so search works offline.
+Search, download and convert Islamic scholarly works from the [Open Islamic Repo](https://github.com/openislamicrepo/openislamicrepo): 7,864 hadith, tafsir, fiqh, history and literature works in 12,690 editions, brought together from many archives. What it does not have yet is found in other open repositories. The catalog is built in, so search works offline.
 
 ## Install
 
@@ -14,7 +14,7 @@ Each gives you the same program under two names, `isr` and `isrepo`. Programs wi
 
 ## The app
 
-The same library in a window: shelves by century, reading, search inside a text, highlights and notes, citations, favourites and export, in twenty languages.
+A workspace for reading and writing, in twenty languages and nine looks. The library stands on shelves by century. Every text opens in a tab of its own, two of them side by side if you like, with the contents on one side and the edition, its permanent ID and its citation on the other.
 
 ```text
 isr app
@@ -27,6 +27,14 @@ It comes with every one of the packages above and needs nothing else. It opens i
 | `--tab` | Opens a tab of the default browser instead of a window |
 | `--no-open` | Only prints the address |
 | `--port N` | Uses this port instead of any free one |
+
+What it can do:
+
+- **Two texts together.** Drag a tab to the side, or press Alt S. Two editions scroll together: the app finds the passage of one in the other, whatever their page numbers.
+- **Compare editions.** The differences between two editions of a work are marked word by word. Vowel signs, punctuation and variants of a letter do not count.
+- **Write.** Documents with headings, lists, tables, quotations and footnotes. Words selected in a text go into your document with a footnote that cites their page. The bibliography writes itself, in APA, Chicago, MLA or İSNAD, and a document becomes a Word, PDF, HTML or Markdown file.
+- **Your own copy.** Copy a section into a document, change it, and see what you changed. The text in the library stays as it is.
+- **Everything from one field.** Ctrl K finds works, IDs such as `23.ar.1`, headings, documents and commands.
 
 `pip` also installs `isrepo-app`, which opens it without a terminal.
 
@@ -114,6 +122,19 @@ isr cite 23 45 2700 --style bibtex -o sources.bib
 
 `--number` takes the number of a hadith, or a verse as `2:255`, and `--names tr` gives Turkish spellings. Names stand as the catalog has them, and pages are those of the print behind the text: compare both with the print before you publish.
 
+## Compare
+
+Every edition in Open Islamic Repo has a permanent ID: the work, the language and a number. It can stand wherever a work is asked for, as `oir-000023.ar.1` or `23.ar.1`.
+
+```text
+isr show 23
+isr export 23.ar.2 -f txt
+isr compare 23.ar.1 23.ar.2
+isr --json compare 23.ar.1 23.ar.2 -n 1000 > differences.json
+```
+
+`[-words-]` stand only in the first text, `{+words+}` only in the second.
+
 ## Notes
 
 Select words while reading in the app to highlight them in one of four colours or to write a note. The words can also be copied together with their citation. All notes stand on a page of their own, with a search, and are written out for word processors (`rtf`), as Markdown, as a table or as a file to load on another device. Each quotation has its citation, and the works stand at the end as a bibliography.
@@ -123,7 +144,15 @@ isr notes
 isr notes 23 --style isnad --names tr -o notes.rtf
 ```
 
-Notes are kept on your computer only, and are a part of the backup in Settings.
+Documents written in the app are listed and written out in the same way:
+
+```text
+isr docs
+isr docs "my article" --style isnad --names tr -o article.docx
+isr docs "my article" -f pdf
+```
+
+Notes and documents are kept on your computer only, and are a part of the backup in Settings.
 
 ## Other repositories
 

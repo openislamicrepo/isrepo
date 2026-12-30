@@ -274,8 +274,12 @@ impl Cited<'_> {
         (!parts.is_empty()).then(|| parts.join(", "))
     }
 
-    /// The digital text itself: `OpenITI 2025.1.9, 0256Bukhari.Sahih.JK000110-ara1`.
+    /// The digital text itself: its permanent ID, `oir-000023.ar.1`. A text of another archive goes by
+    /// the name it has there: `Hadith API 1, tur-bukhari`.
     fn text(&self) -> String {
+        if let Some(id) = &self.edition.id {
+            return id.clone();
+        }
         // "Open Islamicate Texts Initiative (OpenITI)" is known by its short name.
         let name = self.archive();
         let short = name.split_once('(').and_then(|(_, rest)| rest.strip_suffix(')'));
@@ -304,7 +308,7 @@ impl Cited<'_> {
 
     pub fn url(&self) -> String {
         if self.work.is_ours() {
-            return format!("{ADDRESS}/{}", self.work.id);
+            return format!("{ADDRESS}/{}", self.edition.id.as_ref().unwrap_or(&self.work.id));
         }
         let own = self.edition.upstream_url.clone();
         own.or_else(|| self.source.map(|s| s.url.clone())).unwrap_or_default()
@@ -408,8 +412,14 @@ impl Cited<'_> {
             }
             out
         };
-        let key: String =
-            self.work.id.chars().map(|c| if c.is_ascii_alphanumeric() { c } else { '-' }).collect();
+        let key: String = self
+            .edition
+            .id
+            .as_ref()
+            .unwrap_or(&self.work.id)
+            .chars()
+            .map(|c| if c.is_ascii_alphanumeric() { c } else { '-' })
+            .collect();
         let author = self.author(self.names);
         let mut fields = Vec::new();
         if !author.is_empty() {
@@ -438,7 +448,7 @@ impl Cited<'_> {
         lines.push(("N1", self.text()));
         lines.push(("LA", self.edition.language.clone()));
         lines.push(("DB", self.site().to_owned()));
-        lines.push(("AN", self.work.id.clone()));
+        lines.push(("AN", self.edition.id.as_ref().unwrap_or(&self.work.id).clone()));
         lines.push(("UR", self.url()));
         lines.push(("Y2", format!("{}/{:02}/{:02}", read.year, read.month, read.day)));
         lines.push(("ER", String::new()));
@@ -504,15 +514,15 @@ mod tests {
         assert_eq!(note(Style::Apa), "(Muhammad ibn Ismail al-Bukhari, n.d., Vol. 1, p. 23)");
         assert_eq!(
             note(Style::Chicago),
-            "Muhammad ibn Ismail al-Bukhari, Sahih al-Bukhari, 1:23, Open Islamic Repo, https://openislamicrepo.com/oir-000023."
+            "Muhammad ibn Ismail al-Bukhari, Sahih al-Bukhari, 1:23, Open Islamic Repo, https://openislamicrepo.com/oir-000023.ar.1."
         );
         assert_eq!(note(Style::Mla), "(Muhammad ibn Ismail al-Bukhari 1: 23)");
         assert_eq!(note(Style::Isnad), "Buhârî, Sahîh-i Buhârî, 1/23.");
         assert_eq!(
             entry(Style::Isnad),
             "Buhârî. Sahîh-i Buhârî. د. مصطفى ديب البغا, بيروت, 1407 - 1987, دار ابن كثير, اليمامة. \
-             OpenITI 2025.1.9, 0256Bukhari.Sahih.JK000110-ara1. Open Islamic Repo. Erişim 28 Aralık 2026. \
-             https://openislamicrepo.com/oir-000023"
+             oir-000023.ar.1. Open Islamic Repo. Erişim 28 Aralık 2026. \
+             https://openislamicrepo.com/oir-000023.ar.1"
         );
         assert!(
             entry(Style::Apa).starts_with("Muhammad ibn Ismail al-Bukhari. (n.d.). Sahih al-Bukhari (د. ")
@@ -520,7 +530,7 @@ mod tests {
         assert!(entry(Style::Mla).ends_with("Accessed 28 Dec. 2026."));
         let bib = entry(Style::Bibtex);
         assert!(
-            bib.starts_with("@book{oir-000023,\n  author = {{Muhammad ibn Ismail al-Bukhari}},"),
+            bib.starts_with("@book{oir-000023-ar-1,\n  author = {{Muhammad ibn Ismail al-Bukhari}},"),
             "{bib}"
         );
         assert_eq!(bib.matches('{').count(), bib.matches('}').count());

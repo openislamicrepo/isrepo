@@ -17,11 +17,14 @@
 
 mod catalog;
 mod cite;
+mod compare;
+mod document;
 mod error;
 mod export;
 mod library;
 #[cfg(feature = "net")]
 mod net;
+mod pdf;
 mod readers;
 mod search;
 mod tei;
@@ -29,6 +32,8 @@ mod text;
 
 pub use catalog::{Edition, Relation, Source, Work};
 pub use cite::{Citation, Cited, Day, Line, Spot, Style};
+pub use compare::{Alignment, Row, Stretch};
+pub use document::{Document, Manner, Paper, Pointer};
 pub use error::Error;
 pub use export::{escape, export, ExportOptions, Format};
 pub use library::{default_home, Library};

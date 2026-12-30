@@ -39,6 +39,9 @@ pub struct Relation {
 /// One edition of a work, as held by an archive.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Edition {
+    /// Permanent ID in Open Islamic Repo: `oir-000023.ar.1`. Editions held elsewhere have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
     pub source_id: String,
     #[serde(default)]
     pub role: Option<String>,

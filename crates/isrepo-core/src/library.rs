@@ -12,7 +12,7 @@ use crate::search::{fold, search, Keys};
 use crate::{parse_files, Block, Edition, Error, Filter, Result, Source, Work};
 
 /// Version of the catalog built into this release.
-const BUILT_IN: &str = "0.0.4";
+const BUILT_IN: &str = "0.0.6";
 const RAW: &str = "https://raw.githubusercontent.com/openislamicrepo/openislamicrepo/main";
 #[cfg(feature = "net")]
 const RELEASES: &str = "https://github.com/openislamicrepo/openislamicrepo/releases/download";
@@ -49,6 +49,16 @@ pub fn default_home() -> PathBuf {
         .filter(|p| !p.is_empty())
         .map(PathBuf::from)
         .unwrap_or_else(|| dirs::data_local_dir().unwrap_or_else(|| PathBuf::from(".")).join("isrepo"))
+}
+
+/// Splits `oir-23.ar.1` or `23.ar.1` into the work and the edition.
+fn edition_part(key: &str) -> Option<(&str, &str)> {
+    let (work, part) = key.split_once('.')?;
+    let digits = work.get(..4).filter(|p| p.eq_ignore_ascii_case("oir-")).map_or(work, |_| &work[4..]);
+    let (language, number) = part.split_once('.')?;
+    let sound = !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit());
+    let sound = sound && !language.is_empty() && language.bytes().all(|b| b.is_ascii_alphabetic());
+    (sound && number.parse::<u32>().is_ok()).then_some((work, part))
 }
 
 impl Library {
@@ -161,10 +171,14 @@ impl Library {
         files.filter_map(|f| f.file_name().into_string().ok()).collect()
     }
 
-    /// Finds a work by ID (`oir-000023`, `oir-23` or just `23`, `hadith-api:bukhari`), slug or upstream ID.
+    /// Finds a work by ID (`oir-000023`, `oir-23` or just `23`, `hadith-api:bukhari`), by the ID of one
+    /// of its editions (`oir-000023.ar.1`), slug or upstream ID.
     pub fn work(&self, key: &str) -> Result<&Work> {
         let key = key.trim();
-        let id = key.to_lowercase();
+        let id = match edition_part(key) {
+            Some((work, _)) => work.to_lowercase(),
+            None => key.to_lowercase(),
+        };
         let id = match fold(id.strip_prefix("oir-").unwrap_or(&id)).parse::<u32>() {
             Ok(number) => format!("oir-{number:06}"),
             Err(_) => self.moved.get(&id).cloned().unwrap_or(id),
@@ -191,9 +205,14 @@ impl Library {
         }
     }
 
-    /// The edition an upstream ID stands for, such as `tur-bukhari`.
+    /// The edition that an ID stands for: `oir-000023.ar.1`, also as `23.ar.1`, or an upstream ID such
+    /// as `tur-bukhari`.
     pub fn named_edition<'a>(&self, work: &'a Work, key: &str) -> Option<&'a Edition> {
-        work.sources.iter().find(|s| s.upstream_id.as_deref() == Some(key.trim()))
+        let key = key.trim();
+        let id = edition_part(key).map(|(_, part)| format!("{}.{}", work.id, part.to_lowercase()));
+        work.sources.iter().find(|s| {
+            s.upstream_id.as_deref() == Some(key) || (id.is_some() && s.id.as_deref() == id.as_deref())
+        })
     }
 
     /// The first edition in a language: of the work itself, or else of the same work in another
