@@ -108,7 +108,17 @@ isr export 23 -f txt --pages --no-links --no-ids
 | `-e N` | Uses edition N from `isr show` |
 | `-o -` | Writes to standard output |
 
-Other commands: `isr list`, `isr sources`, `isr update` for the latest catalog. Add `--json` to any command for machine-readable output, and `--help` for its options.
+Keep both up to date. The catalog and the program each have a command of their own:
+
+```text
+isr update             # the latest catalog
+isr upgrade            # the latest version of the program
+isr upgrade --check    # only say whether there is one
+```
+
+`isr upgrade` works with pip, pipx, uv, npm, pnpm, yarn, bun and cargo, and with a program downloaded from a release. Versions before 0.1.1 do not have it yet; upgrade those once with the tool that installed them, such as `pip install --upgrade isrepo`.
+
+Other commands: `isr list` and `isr sources`. Add `--json` to any command for machine-readable output, and `--help` for its options.
 
 Conversion removes the markup of the source files and leaves the wording as it is. The Perseus dictionaries write Arabic in Latin letters; it is turned back into Arabic script. Page numbers are given only where the source file has them.
 

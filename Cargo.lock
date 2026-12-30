@@ -621,10 +621,11 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "isrepo"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "clap",
  "dirs",
+ "flate2",
  "getrandom 0.3.4",
  "include_dir",
  "isrepo-core",
@@ -637,7 +638,7 @@ dependencies = [
 
 [[package]]
 name = "isrepo-core"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "cosmic-text",
  "csv",
@@ -655,7 +656,7 @@ dependencies = [
 
 [[package]]
 name = "isrepo-python"
-version = "0.1.0"
+version = "0.1.1"
 dependencies = [
  "isrepo",
  "isrepo-core",

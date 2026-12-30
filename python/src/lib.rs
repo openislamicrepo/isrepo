@@ -45,6 +45,7 @@ fn choose<'a>(
 #[pyfunction]
 fn main(py: Python<'_>, args: Vec<String>, python: PathBuf) -> u8 {
     if !python.as_os_str().is_empty() {
+        isrepo::upgrade::set_python(&python);
         let args = ["-m", "isrepo", "app", "--from-shortcut"].map(Into::into).to_vec();
         set_launcher(Launcher { program: python, args, in_menu: false });
     }
