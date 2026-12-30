@@ -257,3 +257,4 @@ html[dir=rtl] :is(.t-undo,.t-redo,.t-al_start,.t-al_end,.t-bullets) svg{transfor
 .inside .actions{gap:.4rem}
 .inside .plain{text-align:start;line-height:1.2}
 :root:is([data-theme=parchment],[data-theme=emerald],[data-theme=lilac]) #pages::before{filter:grayscale(1);mix-blend-mode:multiply;opacity:.45}
+@media (min-width:761px) and (max-height:600px){#nav .brand{display:none}#nav a,#nav button{min-height:0;flex:0 1 58px}}

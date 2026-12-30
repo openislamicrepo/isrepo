@@ -2008,7 +2008,7 @@ checksum = "a6cb138bb79a146c1bd460005623e142ef0181e3d0219cb493e02f7d08a35695"
 
 [[package]]
 name = "isrepo"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "clap",
  "dirs 6.0.0",
@@ -2025,7 +2025,7 @@ dependencies = [
 
 [[package]]
 name = "isrepo-app"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "isrepo",
  "serde_json",
@@ -2038,7 +2038,7 @@ dependencies = [
 
 [[package]]
 name = "isrepo-core"
-version = "0.1.2"
+version = "0.1.3"
 dependencies = [
  "cosmic-text",
  "csv",
