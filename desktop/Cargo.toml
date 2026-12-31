@@ -4,7 +4,7 @@
 
 [package]
 name = "isrepo-app"
-version = "0.1.3"
+version = "0.1.4"
 description = "Read and collect Islamic scholarly works"
 authors = ["Bayram Kotan"]
 edition = "2021"

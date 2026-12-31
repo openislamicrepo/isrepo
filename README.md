@@ -193,7 +193,7 @@ isr export tafsir-api:ibn-kathir -l en -f txt
 isr export turkish_shahin -f json
 ```
 
-Each file is fetched from its own repository, at a fixed commit, and checked against a SHA-256 like the rest. If Open Islamic Repo cannot be reached, a text of ours is fetched from the archive it came from. `isr show` tells where a text has gaps. An edition in several files, such as a tafsir with a file per surah, is saved by `isr get` as a folder and by `isr export` as one text.
+Each file is fetched from its own repository, at a fixed commit, and checked against a SHA-256 like the rest. If GitHub cannot be reached, texts of ours and the catalog come from the [copy on Hugging Face](https://huggingface.co/datasets/openislamicrepo/openislamicrepo), or a text from the archive it came from. Its checksum has to match in any case. `isr show` tells where a text has gaps. An edition in several files, such as a tafsir with a file per surah, is saved by `isr get` as a folder and by `isr export` as one text.
 
 
 ## Python

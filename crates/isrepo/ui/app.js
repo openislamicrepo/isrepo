@@ -43,6 +43,8 @@ function dress() {
 
 // ---- Library ----
 
+// Shelves or a list. The button counts for now, the settings say how the library opens.
+let look = "shelves";
 let listed = 0;
 let stale = 0;
 
@@ -66,7 +68,7 @@ function library() {
         h("button.plain.detail", { type: "button", "aria-expanded": String(detailed), "aria-controls": "detail", onclick: () => { detailed = !detailed; library(); } }, icon("detail"), h("span", {}, t.adv.open)),
         h("div.switch", { role: "group" }, ["shelves", "list"].map((v) =>
           h("button", { type: "button", "data-view": v, title: v === "list" ? t.v_list : t.v_shelf, "aria-label": v === "list" ? t.v_list : t.v_shelf,
-            onclick: () => { state.view = v; query.century = null; if (v === "shelves") { query.text = ""; Object.assign(query, plainSearch(), { source: usual() }); } save(); library(); } }, icon(v === "list" ? "contents" : "shelves")))))),
+            onclick: () => { look = v; query.century = null; if (v === "shelves") { query.text = ""; Object.assign(query, plainSearch(), { source: usual() }); } library(); } }, icon(v === "list" ? "contents" : "shelves")))))),
     ...(detailed ? [detail()] : []),
     h("div.body", { id: "results" }));
   return fill();
@@ -134,7 +136,7 @@ const nearing = new IntersectionObserver((entries) => {
 async function fill() {
   clearTimeout(stale);
   const turn = ++listed;
-  const listing = state.view === "list" || query.text.trim() || query.century !== null || refined();
+  const listing = look === "list" || query.text.trim() || query.century !== null || refined();
   for (const b of document.querySelectorAll(".switch button")) b.setAttribute("aria-pressed", String((b.dataset.view === "list") === Boolean(listing)));
   const parts = listing ? await list(turn) : await shelves();
   if (turn !== listed) return;
@@ -369,7 +371,8 @@ async function refresh(what) {
   if (what === "names") navigation();
   if (what === "words") desk.reopen();
   if (what === "catalog") info = await call("boot");
-  if (what === "library" || what === "catalog") {
+  if (what === "opens") look = state.opens;
+  if (["library", "catalog", "opens"].includes(what)) {
     query.source = state.others ? null : "oir";
     await library();
   }
@@ -439,6 +442,7 @@ addEventListener("click", (event) => {
 (async () => {
   info = await call("boot");
   state = known(info.state);
+  look = state.opens;
   query.source = state.others ? null : "oir";
   dress();
   const wanted = state.language ?? navigator.languages.map((l) => l.split("-")[0]).find((l) => l in MENU) ?? "en";

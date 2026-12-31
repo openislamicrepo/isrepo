@@ -9,17 +9,14 @@ use sha2::{Digest, Sha256};
 
 use crate::readers::READABLE;
 use crate::search::{fold, search, Keys};
-use crate::{parse_files, Block, Edition, Error, Filter, Result, Source, Work};
+use crate::{addresses, parse_files, worth_waiting, Block, Edition, Error, Filter, Result, Source, Work};
 
 /// Version of the catalog built into this release.
-const BUILT_IN: &str = "0.0.6";
-const RAW: &str = "https://raw.githubusercontent.com/openislamicrepo/openislamicrepo/main";
-#[cfg(feature = "net")]
-const RELEASES: &str = "https://github.com/openislamicrepo/openislamicrepo/releases/download";
+const BUILT_IN: &str = "0.0.7";
 
 /// Stands between the files of an edition when they are kept as one. Their checksum is taken
 /// over the whole, so it covers the order too.
-const SEPARATOR: &[u8] = b"\n\x1e\n";
+pub const SEPARATOR: &[u8] = b"\n\x1e\n";
 /// Files downloaded at the same time.
 const AT_ONCE: usize = 8;
 
@@ -271,24 +268,18 @@ impl Library {
         if fs::read(&file).is_ok_and(|data| sha256(&data) == *sum) {
             return Ok(file);
         }
-        if !edition.parts.is_empty() {
-            let data = download_parts(edition)?;
-            if sha256(&data) != *sum {
-                let id = edition.upstream_id.as_deref().unwrap_or("the edition");
-                return Err(Error::Checksum(format!("{id} does not match its published checksum")));
-            }
-            write_atomic(&file, &data)?;
-            return Ok(file);
-        }
-        let hosted = edition.path.as_ref().map(|path| format!("{RAW}/{path}"));
         let mut failure = Error::NotFound("this edition has no download address".into());
-        for url in hosted.iter().chain(&edition.external_url) {
-            match download(url) {
+        let places = addresses(edition);
+        for (i, place) in places.iter().enumerate() {
+            let get = if worth_waiting(&places, i) { download } else { download_soon };
+            match download_all(place, get) {
                 Ok(data) if sha256(&data) == *sum => {
                     write_atomic(&file, &data)?;
                     return Ok(file);
                 }
-                Ok(_) => failure = Error::Checksum(format!("{url} does not match its published checksum")),
+                Ok(_) => {
+                    failure = Error::Checksum(format!("{} does not match its published checksum", place[0]));
+                }
                 Err(e) => failure = e,
             }
         }
@@ -325,17 +316,37 @@ impl Library {
         }
     }
 
-    /// Downloads the latest catalog. Returns `true` if it is newer than the one in use.
+    /// Downloads the latest catalog. Returns `true` if it is newer than the one in use. If GitHub does not
+    /// give it, the copy on Hugging Face does.
     #[cfg(feature = "net")]
     pub fn update(&mut self) -> Result<bool> {
-        let latest = String::from_utf8_lossy(&download(&format!("{RAW}/VERSION"))?).trim().to_owned();
+        let places = catalogs();
+        let mut failure = None;
+        for (i, [version, folder]) in places.iter().enumerate() {
+            let get = if i + 1 == places.len() { download } else { download_soon };
+            match self.update_from(version, folder, get) {
+                Err(e) => failure = failure.or(Some(e)),
+                done => return done,
+            }
+        }
+        Err(failure.expect("there are places to ask"))
+    }
+
+    #[cfg(feature = "net")]
+    fn update_from(
+        &mut self,
+        version: &str,
+        folder: &str,
+        download: fn(&str) -> Result<Vec<u8>>,
+    ) -> Result<bool> {
+        let latest = String::from_utf8_lossy(&download(version)?).trim().to_owned();
         if parts(&latest).is_none() {
             return Err(Error::Network("the catalog server sent an invalid version number".into()));
         }
         if !newer(&latest, &self.version) {
             return Ok(false);
         }
-        let base = format!("{RELEASES}/v{latest}");
+        let base = folder.replace(LATEST, &latest);
         let sums = String::from_utf8_lossy(&download(&format!("{base}/SHA256SUMS"))?).into_owned();
         let get = |name: &str| -> Result<Vec<u8>> {
             let data = download(&format!("{base}/{name}"))?;
@@ -357,20 +368,23 @@ impl Library {
 }
 
 #[cfg(feature = "net")]
-use crate::net::download;
+use crate::net::{download, download_soon};
+#[cfg(feature = "net")]
+use crate::places::{catalogs, LATEST};
 
 #[cfg(not(feature = "net"))]
 fn download(url: &str) -> Result<Vec<u8>> {
     Err(Error::Network(format!("built without network support, cannot download {url}")))
 }
+#[cfg(not(feature = "net"))]
+use download as download_soon;
 
-fn download_parts(edition: &Edition) -> Result<Vec<u8>> {
-    let folder = edition.external_url.as_deref().unwrap_or_default();
-    let mut parts = Vec::with_capacity(edition.parts.len());
-    for names in edition.parts.chunks(AT_ONCE) {
+/// Downloads the files of an edition and puts them together.
+fn download_all(urls: &[String], get: fn(&str) -> Result<Vec<u8>>) -> Result<Vec<u8>> {
+    let mut parts = Vec::with_capacity(urls.len());
+    for urls in urls.chunks(AT_ONCE) {
         let some: Result<Vec<_>> = std::thread::scope(|scope| {
-            let jobs: Vec<_> =
-                names.iter().map(|name| scope.spawn(move || download(&format!("{folder}{name}")))).collect();
+            let jobs: Vec<_> = urls.iter().map(|url| scope.spawn(move || get(url))).collect();
             jobs.into_iter().map(|job| job.join().expect("download does not panic")).collect()
         });
         parts.extend(some?);
